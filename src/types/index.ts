@@ -16,10 +16,19 @@ export interface Song {
   title: string;
   artist: string;
   originalKey: string;
+  defaultTransposeSteps?: number;
+  defaultSpelling?: SpellingPreference;
   content: string;
   createdAt: number;
   updatedAt: number;
   createdBy?: string;
+}
+
+export interface SavedSongKey {
+  songId: string;
+  transposeSteps: number;
+  spelling: SpellingPreference;
+  updatedAt: number;
 }
 
 export interface PlaylistItem {

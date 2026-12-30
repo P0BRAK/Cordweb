@@ -11,10 +11,11 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../lib/firebase';
 import { SEED_PLAYLIST, SEED_SONGS } from '../data/seedSongs';
-import type { Playlist, Song } from '../types';
+import type { Playlist, SavedSongKey, Song, SpellingPreference } from '../types';
 
 const SONGS_KEY = 'cordweb_songs_v1';
 const PLAYLISTS_KEY = 'cordweb_playlists_v1';
+const USER_SONG_KEYS_KEY = 'cordweb_user_song_keys_v1';
 
 function generateId(prefix: string): string {
   const random = Math.random().toString(36).slice(2, 8);
@@ -106,6 +107,12 @@ export async function saveSong(
     title: input.title.trim(),
     artist: input.artist.trim(),
     originalKey: input.originalKey.trim() || 'C',
+    ...(input.defaultTransposeSteps !== undefined
+      ? { defaultTransposeSteps: input.defaultTransposeSteps }
+      : {}),
+    ...(input.defaultSpelling !== undefined
+      ? { defaultSpelling: input.defaultSpelling }
+      : {}),
     content: input.content,
     createdAt: input.createdAt ?? now,
     updatedAt: now,
@@ -135,6 +142,149 @@ export async function deleteSong(id: string): Promise<void> {
   }
   const next = readLocalSongs().filter((s) => s.id !== id);
   writeLocalSongs(next);
+}
+
+/**
+ * Updates a song's global default transposed key & spelling (Admin-only via Firestore rules).
+ */
+export async function updateSongGlobalDefaultKey(
+  song: Song,
+  transposeSteps: number,
+  spelling: SpellingPreference
+): Promise<Song> {
+  return saveSong({
+    ...song,
+    defaultTransposeSteps: transposeSteps,
+    defaultSpelling: spelling,
+  });
+}
+
+// ---------- Per-user saved default song keys ----------
+
+function getLocalSongKeysStorageKey(userId?: string): string {
+  return `${USER_SONG_KEYS_KEY}_${userId || 'guest'}`;
+}
+
+function readLocalSongKeys(userId?: string): Record<string, SavedSongKey> {
+  try {
+    const raw = localStorage.getItem(getLocalSongKeysStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, SavedSongKey>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalSongKeys(map: Record<string, SavedSongKey>, userId?: string): void {
+  try {
+    localStorage.setItem(getLocalSongKeysStorageKey(userId), JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function listUserSavedSongKeys(
+  userId?: string
+): Promise<Record<string, SavedSongKey>> {
+  const localMap = readLocalSongKeys(userId);
+
+  if (isFirebaseConfigured && db && userId) {
+    try {
+      const snap = await getDocs(collection(db, 'users', userId, 'songKeys'));
+      const merged: Record<string, SavedSongKey> = { ...localMap };
+      snap.docs.forEach((d) => {
+        const data = d.data() as Omit<SavedSongKey, 'songId'>;
+        merged[d.id] = {
+          songId: d.id,
+          transposeSteps: data.transposeSteps ?? 0,
+          spelling: data.spelling ?? 'auto',
+          updatedAt: data.updatedAt ?? Date.now(),
+        };
+      });
+      writeLocalSongKeys(merged, userId);
+      return merged;
+    } catch {
+      // Gracefully fall back to localStorage if updated firestore.rules aren't deployed yet
+      return localMap;
+    }
+  }
+
+  return localMap;
+}
+
+export async function getUserSavedSongKey(
+  songId: string,
+  userId?: string
+): Promise<SavedSongKey | null> {
+  const localEntry = readLocalSongKeys(userId)[songId] ?? null;
+
+  if (isFirebaseConfigured && db && userId) {
+    try {
+      const snap = await getDoc(doc(db, 'users', userId, 'songKeys', songId));
+      if (!snap.exists()) return localEntry;
+      const data = snap.data() as Omit<SavedSongKey, 'songId'>;
+      const entry: SavedSongKey = {
+        songId,
+        transposeSteps: data.transposeSteps ?? 0,
+        spelling: data.spelling ?? 'auto',
+        updatedAt: data.updatedAt ?? Date.now(),
+      };
+      const map = readLocalSongKeys(userId);
+      map[songId] = entry;
+      writeLocalSongKeys(map, userId);
+      return entry;
+    } catch {
+      return localEntry;
+    }
+  }
+
+  return localEntry;
+}
+
+export async function saveUserSongKey(
+  songId: string,
+  transposeSteps: number,
+  spelling: SpellingPreference,
+  userId?: string
+): Promise<SavedSongKey> {
+  const entry: SavedSongKey = {
+    songId,
+    transposeSteps,
+    spelling,
+    updatedAt: Date.now(),
+  };
+
+  // Persist locally immediately so the key always sticks across reloads
+  const map = readLocalSongKeys(userId);
+  map[songId] = entry;
+  writeLocalSongKeys(map, userId);
+
+  if (isFirebaseConfigured && db && userId) {
+    try {
+      await setDoc(doc(db, 'users', userId, 'songKeys', songId), entry);
+    } catch {
+      // Keep localStorage copy if Firestore rules for /users/{uid}/songKeys aren't deployed yet
+    }
+  }
+
+  return entry;
+}
+
+export async function clearUserSongKey(songId: string, userId?: string): Promise<void> {
+  const map = readLocalSongKeys(userId);
+  if (songId in map) {
+    delete map[songId];
+    writeLocalSongKeys(map, userId);
+  }
+
+  if (isFirebaseConfigured && db && userId) {
+    try {
+      await deleteDoc(doc(db, 'users', userId, 'songKeys', songId));
+    } catch {
+      // Ignore if rules aren't deployed yet
+    }
+  }
 }
 
 // ---------- Playlists ----------

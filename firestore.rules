@@ -36,5 +36,10 @@ service cloud.firestore {
       allow update, delete: if isSignedIn()
         && resource.data.ownerId == request.auth.uid;
     }
+
+    // Per-user saved default key preferences for each song.
+    match /users/{userId}/songKeys/{songId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
   }
 }

@@ -96,6 +96,11 @@ a {
   page-break-inside: avoid;
 }
 
+/* Hide app navbar during song full-screen stage mode */
+html.song-fullscreen header[data-app-navbar="true"] {
+  display: none;
+}
+
 /* Hide scrollbars on compact horizontal toolbars */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

@@ -9,8 +9,9 @@ import {
 } from 'lucide-react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { useAuth } from '../context/AuthContext';
-import { listPublicPlaylists, listSongs } from '../services/dataService';
-import type { Playlist, Song } from '../types';
+import { transposeKey } from '../lib/chords';
+import { listPublicPlaylists, listSongs, listUserSavedSongKeys } from '../services/dataService';
+import type { Playlist, SavedSongKey, Song } from '../types';
 
 function normalizeText(value: string): string {
   return value
@@ -20,9 +21,10 @@ function normalizeText(value: string): string {
 }
 
 export function HomePage() {
-  const { isDemoMode } = useAuth();
+  const { isDemoMode, user } = useAuth();
   const [songs, setSongs] = useState<Song[]>([]);
   const [publicPlaylists, setPublicPlaylists] = useState<Playlist[]>([]);
+  const [savedKeys, setSavedKeys] = useState<Record<string, SavedSongKey>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [modalSong, setModalSong] = useState<Song | null>(null);
@@ -30,11 +32,16 @@ export function HomePage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([listSongs(), listPublicPlaylists()])
-      .then(([songList, plList]) => {
+    Promise.all([
+      listSongs(),
+      listPublicPlaylists(),
+      listUserSavedSongKeys(user?.uid),
+    ])
+      .then(([songList, plList, userKeys]) => {
         if (!active) return;
         setSongs(songList);
         setPublicPlaylists(plList);
+        setSavedKeys(userKeys);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -42,7 +49,7 @@ export function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.uid]);
 
   useEffect(() => {
     if (!toast) return;
@@ -140,40 +147,65 @@ export function HomePage() {
           </div>
         ) : (
           <div className="grid gap-3.5 sm:gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))]">
-            {filteredSongs.map((song) => (
-              <article
-                key={song.id}
-                className="group relative flex flex-col justify-between rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-teal-400 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-teal-700"
-              >
-                <Link to={`/song/${song.id}`} className="flex-1">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="truncate text-base font-bold text-stone-900 group-hover:text-teal-800 dark:text-zinc-100 dark:group-hover:text-teal-300">
-                        {song.title}
-                      </h3>
-                      <p className="mt-0.5 truncate text-xs font-medium text-stone-500 dark:text-zinc-400">
-                        {song.artist}
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-xl bg-teal-50 px-2.5 py-1 font-mono text-sm font-bold text-teal-800 ring-1 ring-teal-200/80 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-800/80">
-                      {song.originalKey}
-                    </span>
-                  </div>
-                </Link>
+            {filteredSongs.map((song) => {
+              const personal = savedKeys[song.id];
+              const effectiveSteps =
+                personal?.transposeSteps ?? song.defaultTransposeSteps ?? 0;
+              const effectiveSpelling =
+                personal?.spelling ?? song.defaultSpelling ?? 'auto';
+              const displayKey = transposeKey(
+                song.originalKey,
+                effectiveSteps,
+                effectiveSpelling
+              );
+              const isCustomKey = effectiveSteps !== 0;
 
-                <div className="mt-4 flex items-center justify-between border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-zinc-800 dark:text-zinc-400">
-                  <span>Chords &amp; Lyrics</span>
-                  <button
-                    type="button"
-                    onClick={() => setModalSong(song)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold text-teal-700 transition-colors hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/60"
-                  >
-                    <ListPlus className="h-3.5 w-3.5" />
-                    Playlist
-                  </button>
-                </div>
-              </article>
-            ))}
+              return (
+                <article
+                  key={song.id}
+                  className="group relative flex flex-col justify-between rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-teal-400 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-teal-700"
+                >
+                  <Link to={`/song/${song.id}`} className="flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-base font-bold text-stone-900 group-hover:text-teal-800 dark:text-zinc-100 dark:group-hover:text-teal-300">
+                          {song.title}
+                        </h3>
+                        <p className="mt-0.5 truncate text-xs font-medium text-stone-500 dark:text-zinc-400">
+                          {song.artist}
+                        </p>
+                      </div>
+                      <span
+                        title={
+                          isCustomKey
+                            ? `Saved default key (original: ${song.originalKey})`
+                            : `Key ${song.originalKey}`
+                        }
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1 font-mono text-sm font-bold ring-1 ${
+                          isCustomKey
+                            ? 'bg-teal-700 text-white ring-teal-700 dark:bg-teal-600 dark:ring-teal-500'
+                            : 'bg-teal-50 text-teal-800 ring-teal-200/80 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-800/80'
+                        }`}
+                      >
+                        {displayKey}
+                      </span>
+                    </div>
+                  </Link>
+
+                  <div className="mt-4 flex items-center justify-between border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-zinc-800 dark:text-zinc-400">
+                    <span>Chords &amp; Lyrics</span>
+                    <button
+                      type="button"
+                      onClick={() => setModalSong(song)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold text-teal-700 transition-colors hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/60"
+                    >
+                      <ListPlus className="h-3.5 w-3.5" />
+                      Playlist
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

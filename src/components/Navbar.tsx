@@ -36,6 +36,7 @@ export function Navbar() {
 
   return (
     <header
+      data-app-navbar="true"
       className={`sticky top-0 z-40 border-b border-stone-200/80 dark:border-zinc-800/80 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-md transition-all ${
         compact ? 'py-1' : ''
       }`}

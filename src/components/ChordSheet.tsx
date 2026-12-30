@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type Ref } from 'react';
 import {
   formatLineToMonospacePair,
   parseChordPro,
@@ -19,6 +19,9 @@ interface ChordSheetProps {
   layout: 'portrait' | 'sections' | 'phrases';
   alignmentMode?: AlignmentMode;
   fontSize?: number;
+  compactFit?: boolean;
+  forcedColumns?: number;
+  sheetRef?: Ref<HTMLDivElement>;
 }
 
 const SECTION_STYLES: Record<SectionKind, { card: string; badge: string }> = {
@@ -178,30 +181,44 @@ function SectionBlock({
   section,
   mode,
   alignmentMode,
+  compactFit = false,
 }: {
   section: ParsedSection;
   mode: 'portrait' | 'sections';
   alignmentMode: AlignmentMode;
+  compactFit?: boolean;
 }) {
   const style = SECTION_STYLES[section.kind];
 
   return (
     <section
-      className={`section-card-break rounded-2xl border p-4 shadow-xs transition-colors ${style.card} ${
-        mode === 'sections' ? 'mb-4 inline-block w-full align-top' : ''
+      className={`section-card-break rounded-2xl border shadow-xs transition-colors ${style.card} ${
+        compactFit ? 'rounded-xl p-2.5' : 'p-4'
+      } ${
+        mode === 'sections'
+          ? compactFit
+            ? 'mb-2.5 inline-block w-full align-top'
+            : 'mb-4 inline-block w-full align-top'
+          : ''
       }`}
     >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
+      <div
+        className={`flex items-center justify-between gap-2 ${
+          compactFit ? 'mb-1' : 'mb-2.5'
+        }`}
+      >
         <span
-          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${style.badge}`}
+          className={`inline-flex items-center rounded-md font-bold uppercase tracking-wider ${style.badge} ${
+            compactFit ? 'px-1.5 py-0.5 text-[0.72em] leading-none' : 'px-2 py-0.5 text-[11px]'
+          }`}
         >
           {section.title}
         </span>
       </div>
-      <div className="space-y-2.5">
+      <div className={compactFit ? 'space-y-1' : 'space-y-2.5'}>
         {section.lines.map((line: ParsedLine, idx) =>
           line.isEmpty ? (
-            <div key={idx} className="h-2.5" />
+            <div key={idx} className={compactFit ? 'h-1.5' : 'h-2.5'} />
           ) : (
             <SegmentLine
               key={idx}
@@ -219,9 +236,11 @@ function SectionBlock({
 function PhraseSectionBlock({
   section,
   alignmentMode,
+  compactFit = false,
 }: {
   section: ParsedSection;
   alignmentMode: AlignmentMode;
+  compactFit?: boolean;
 }) {
   const style = SECTION_STYLES[section.kind];
 
@@ -237,21 +256,37 @@ function PhraseSectionBlock({
   });
 
   return (
-    <section className={`rounded-2xl border p-4 shadow-xs ${style.card}`}>
-      <div className="mb-3 flex items-center gap-2 border-b border-stone-200/70 pb-2 dark:border-zinc-700/70">
+    <section
+      className={`border shadow-xs ${style.card} ${
+        compactFit ? 'rounded-xl p-2.5' : 'rounded-2xl p-4'
+      }`}
+    >
+      <div
+        className={`flex items-center gap-2 border-b border-stone-200/70 dark:border-zinc-700/70 ${
+          compactFit ? 'mb-1.5 pb-1' : 'mb-3 pb-2'
+        }`}
+      >
         <span
-          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${style.badge}`}
+          className={`inline-flex items-center rounded-md font-bold uppercase tracking-wider ${style.badge} ${
+            compactFit ? 'px-1.5 py-0.5 text-[0.72em] leading-none' : 'px-2 py-0.5 text-[11px]'
+          }`}
         >
           {section.title}
         </span>
       </div>
 
       {/* Horizontal phrase-by-phrase grid: fills available width dynamically */}
-      <div className="grid gap-x-4 gap-y-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))]">
+      <div
+        className={`grid [grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))] ${
+          compactFit ? 'gap-x-2.5 gap-y-1.5' : 'gap-x-4 gap-y-3'
+        }`}
+      >
         {phraseItems.map((item) => (
           <div
             key={item.key}
-            className="flex items-end overflow-x-auto rounded-xl border border-stone-200/60 bg-white/75 px-3 py-2 dark:border-zinc-800/80 dark:bg-zinc-950/45"
+            className={`flex items-end overflow-x-auto border border-stone-200/60 bg-white/75 dark:border-zinc-800/80 dark:bg-zinc-950/45 ${
+              compactFit ? 'rounded-lg px-2 py-1' : 'rounded-xl px-3 py-2'
+            }`}
           >
             <SegmentLine
               segments={item.segments}
@@ -272,6 +307,9 @@ export function ChordSheet({
   layout,
   alignmentMode = 'paired',
   fontSize = 16,
+  compactFit = false,
+  forcedColumns,
+  sheetRef,
 }: ChordSheetProps) {
   const sections = useMemo(
     () => parseChordPro(content, transposeSteps, preferFlats),
@@ -280,7 +318,10 @@ export function ChordSheet({
 
   if (sections.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-stone-300 p-8 text-center text-sm text-stone-500 dark:border-zinc-700 dark:text-zinc-400">
+      <div
+        ref={sheetRef}
+        className="rounded-2xl border border-dashed border-stone-300 p-8 text-center text-sm text-stone-500 dark:border-zinc-700 dark:text-zinc-400"
+      >
         No chords or lyrics to display yet.
       </div>
     );
@@ -288,27 +329,44 @@ export function ChordSheet({
 
   if (layout === 'phrases') {
     return (
-      <div className="space-y-4" style={{ fontSize: `${Math.max(fontSize, 15)}px` }}>
+      <div
+        ref={sheetRef}
+        data-fit-sheet="true"
+        className={compactFit ? 'space-y-2' : 'space-y-4'}
+        style={{ fontSize: `${compactFit ? fontSize : Math.max(fontSize, 15)}px` }}
+      >
         {sections.map((section) => (
           <PhraseSectionBlock
             key={section.id}
             section={section}
             alignmentMode={alignmentMode}
+            compactFit={compactFit}
           />
         ))}
       </div>
     );
   }
 
-  if (layout === 'sections') {
+  if (layout === 'sections' || forcedColumns !== undefined) {
     return (
-      <div className="sections-columns" style={{ fontSize: `${fontSize}px` }}>
+      <div
+        ref={sheetRef}
+        data-fit-sheet="true"
+        className={forcedColumns !== undefined ? 'w-full' : 'sections-columns'}
+        style={{
+          fontSize: `${fontSize}px`,
+          ...(forcedColumns !== undefined
+            ? { columnCount: forcedColumns, columnGap: '0.75rem' }
+            : {}),
+        }}
+      >
         {sections.map((section) => (
           <SectionBlock
             key={section.id}
             section={section}
             mode="sections"
             alignmentMode={alignmentMode}
+            compactFit={compactFit}
           />
         ))}
       </div>
@@ -317,13 +375,19 @@ export function ChordSheet({
 
   // Portrait single-column reading flow
   return (
-    <div className="mx-auto max-w-2xl space-y-4" style={{ fontSize: `${fontSize}px` }}>
+    <div
+      ref={sheetRef}
+      data-fit-sheet="true"
+      className="mx-auto max-w-2xl space-y-4"
+      style={{ fontSize: `${fontSize}px` }}
+    >
       {sections.map((section) => (
         <SectionBlock
           key={section.id}
           section={section}
           mode="portrait"
           alignmentMode={alignmentMode}
+          compactFit={compactFit}
         />
       ))}
     </div>

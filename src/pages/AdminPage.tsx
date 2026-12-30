@@ -27,13 +27,15 @@ import {
   listSongs,
   saveSong,
 } from '../services/dataService';
-import type { AlignmentMode, Song } from '../types';
+import type { AlignmentMode, Song, SpellingPreference } from '../types';
 
 const EMPTY_FORM = {
   id: '',
   title: '',
   artist: '',
   originalKey: 'G',
+  defaultTransposeSteps: undefined as number | undefined,
+  defaultSpelling: undefined as SpellingPreference | undefined,
   content: `[Intro]
 [G]  [C]  [D]  [G]
 
@@ -101,6 +103,8 @@ export function AdminPage() {
       title: song.title,
       artist: song.artist,
       originalKey: song.originalKey,
+      defaultTransposeSteps: song.defaultTransposeSteps,
+      defaultSpelling: song.defaultSpelling,
       content: song.content,
       createdAt: song.createdAt,
     });
@@ -118,6 +122,8 @@ export function AdminPage() {
         title: form.title,
         artist: form.artist,
         originalKey: form.originalKey,
+        defaultTransposeSteps: form.defaultTransposeSteps,
+        defaultSpelling: form.defaultSpelling,
         content: form.content,
         createdAt: form.createdAt,
         createdBy: user?.email,
@@ -160,6 +166,8 @@ export function AdminPage() {
       title: data.title,
       artist: data.artist,
       originalKey: data.originalKey,
+      defaultTransposeSteps: existingSong?.defaultTransposeSteps,
+      defaultSpelling: existingSong?.defaultSpelling,
       content: data.content,
       createdAt: existingSong?.createdAt,
     });
