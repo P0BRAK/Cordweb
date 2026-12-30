@@ -1,0 +1,386 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Check,
+  Copy,
+  Globe,
+  Lock,
+  Minus,
+  Plus,
+  Share2,
+  Trash2,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { formatTransposeDelta, transposeKey } from '../lib/chords';
+import { getPlaylist, listSongs, savePlaylist } from '../services/dataService';
+import type { Playlist, Song } from '../types';
+
+export function PlaylistDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const [playlist, setPlaylist] = useState<Playlist | null>(null);
+  const [songs, setSongs] = useState<Song[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [addSongId, setAddSongId] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    setLoading(true);
+    Promise.all([getPlaylist(id), listSongs()])
+      .then(([pl, allSongs]) => {
+        if (!active) return;
+        setPlaylist(pl);
+        setSongs(allSongs);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  const songMap = useMemo(() => {
+    const map = new Map<string, Song>();
+    songs.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [songs]);
+
+  const isOwner = Boolean(user && playlist && user.uid === playlist.ownerId);
+  const canView = Boolean(playlist && (playlist.isPublic || isOwner));
+
+  const persist = async (next: Playlist) => {
+    setPlaylist(next);
+    const saved = await savePlaylist(next);
+    setPlaylist(saved);
+  };
+
+  const handleCopyShare = async () => {
+    if (!playlist) return;
+    if (!playlist.isPublic && isOwner) {
+      await persist({ ...playlist, isPublic: true });
+    }
+    const url = `${window.location.origin}/playlist/${playlist.id}`;
+    await navigator.clipboard.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleMove = async (idx: number, dir: -1 | 1) => {
+    if (!playlist) return;
+    const target = idx + dir;
+    if (target < 0 || target >= playlist.items.length) return;
+    const items = [...playlist.items];
+    [items[idx], items[target]] = [items[target], items[idx]];
+    await persist({ ...playlist, items });
+  };
+
+  const handleKeyDelta = async (idx: number, delta: number) => {
+    if (!playlist) return;
+    const items = [...playlist.items];
+    const nextSteps = items[idx].transposeSteps + delta;
+    items[idx] = { ...items[idx], transposeSteps: nextSteps };
+    await persist({ ...playlist, items });
+  };
+
+  const handleRemove = async (idx: number) => {
+    if (!playlist) return;
+    const items = playlist.items.filter((_, i) => i !== idx);
+    await persist({ ...playlist, items });
+  };
+
+  const handleAddSong = async () => {
+    if (!playlist || !addSongId) return;
+    if (playlist.items.some((i) => i.songId === addSongId)) {
+      setAddSongId('');
+      return;
+    }
+    const items = [...playlist.items, { songId: addSongId, transposeSteps: 0 }];
+    await persist({ ...playlist, items });
+    setAddSongId('');
+  };
+
+  const handleDuplicate = async () => {
+    if (!playlist || !user) return;
+    const copy = await savePlaylist({
+      name: `${playlist.name} (Copy)`,
+      description: playlist.description,
+      ownerId: user.uid,
+      ownerName: user.displayName,
+      isPublic: false,
+      items: playlist.items.map((item) => ({ ...item })),
+    });
+    navigate(`/playlist/${copy.id}`);
+  };
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-10">
+        <div className="h-10 w-64 animate-pulse rounded-lg bg-stone-200 dark:bg-zinc-800" />
+        <div className="mt-6 h-64 animate-pulse rounded-2xl bg-stone-100 dark:bg-zinc-900" />
+      </div>
+    );
+  }
+
+  if (!playlist || !canView) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-20 text-center">
+        <Lock className="mx-auto mb-3 h-10 w-10 text-stone-400" />
+        <h1 className="text-xl font-bold text-stone-900 dark:text-zinc-100">
+          {!playlist ? 'Playlist not found' : 'This playlist is private'}
+        </h1>
+        <p className="mt-2 text-sm text-stone-500 dark:text-zinc-400">
+          {!playlist
+            ? 'The playlist link may be invalid or deleted.'
+            : 'Ask the owner to make this playlist public to view it.'}
+        </p>
+        <Link
+          to="/playlists"
+          className="mt-5 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Playlists
+        </Link>
+      </div>
+    );
+  }
+
+  const availableSongs = songs.filter(
+    (s) => !playlist.items.some((item) => item.songId === s.id)
+  );
+
+  return (
+    <main className="mx-auto w-full max-w-5xl px-3 py-5 sm:px-6 sm:py-8">
+      <Link
+        to="/playlists"
+        className="mb-3 inline-flex items-center gap-1 text-xs font-semibold text-stone-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-400"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        All Playlists
+      </Link>
+
+      {/* Header card */}
+      <div className="mb-6 rounded-3xl border border-stone-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="mb-2 flex items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  playlist.isPublic
+                    ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
+                    : 'bg-stone-100 text-stone-600 dark:bg-zinc-800 dark:text-zinc-400'
+                }`}
+              >
+                {playlist.isPublic ? <Globe className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                {playlist.isPublic ? 'Public & Shareable' : 'Private'}
+              </span>
+              <span className="text-xs text-stone-500 dark:text-zinc-400">
+                by {playlist.ownerName}
+              </span>
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 dark:text-zinc-50 sm:text-3xl">
+              {playlist.name}
+            </h1>
+            {playlist.description && (
+              <p className="mt-1.5 text-sm text-stone-600 dark:text-zinc-400">
+                {playlist.description}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(playlist.isPublic || isOwner) && (
+              <button
+                type="button"
+                onClick={handleCopyShare}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-800"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-4 w-4" /> Link Copied!
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-4 w-4" />
+                    {playlist.isPublic ? 'Copy Share Link' : 'Make Public & Copy Link'}
+                  </>
+                )}
+              </button>
+            )}
+
+            {user && !isOwner && playlist.isPublic && (
+              <button
+                type="button"
+                onClick={handleDuplicate}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              >
+                <Copy className="h-4 w-4" />
+                Save a Copy
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Song list */}
+      <div className="space-y-2.5">
+        {playlist.items.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center text-sm text-stone-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
+            No songs in this playlist yet.
+          </div>
+        ) : (
+          playlist.items.map((item, idx) => {
+            const song = songMap.get(item.songId);
+            if (!song) {
+              return (
+                <div
+                  key={`${item.songId}-${idx}`}
+                  className="flex items-center justify-between rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs text-stone-500 dark:border-zinc-800 dark:bg-zinc-900/60"
+                >
+                  <span>Unavailable song ({item.songId})</span>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(idx)}
+                      className="text-red-600 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              );
+            }
+
+            const targetKey = transposeKey(song.originalKey, item.transposeSteps);
+
+            return (
+              <div
+                key={`${item.songId}-${idx}`}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs dark:border-zinc-800 dark:bg-zinc-900"
+              >
+                <Link
+                  to={`/song/${song.id}?playlist=${playlist.id}`}
+                  className="group flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-stone-100 font-mono text-xs font-bold text-stone-500 dark:bg-zinc-800 dark:text-zinc-400">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-bold text-stone-900 group-hover:text-teal-700 dark:text-zinc-100 dark:group-hover:text-teal-400">
+                      {song.title}
+                    </h3>
+                    <p className="truncate text-xs text-stone-500 dark:text-zinc-400">
+                      {song.artist}
+                      {item.note ? ` · ${item.note}` : ''}
+                    </p>
+                  </div>
+                </Link>
+
+                {/* Saved key display / inline transpose controls for owner */}
+                <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
+                  {isOwner ? (
+                    <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => handleKeyDelta(idx, -1)}
+                        aria-label="Lower key"
+                        className="flex h-6.5 w-6.5 items-center justify-center rounded-lg hover:bg-white dark:hover:bg-zinc-900"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="min-w-[54px] text-center font-mono text-xs font-bold text-teal-800 dark:text-teal-300">
+                        {targetKey}
+                        {item.transposeSteps !== 0 && (
+                          <span className="ml-1 text-[10px] opacity-75">
+                            ({formatTransposeDelta(item.transposeSteps)})
+                          </span>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleKeyDelta(idx, 1)}
+                        aria-label="Raise key"
+                        className="flex h-6.5 w-6.5 items-center justify-center rounded-lg hover:bg-white dark:hover:bg-zinc-900"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="rounded-lg bg-teal-50 px-2.5 py-1 font-mono text-xs font-bold text-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
+                      Key {targetKey}
+                    </span>
+                  )}
+
+                  {isOwner && (
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => handleMove(idx, -1)}
+                        aria-label="Move song up"
+                        className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                      >
+                        <ArrowUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === playlist.items.length - 1}
+                        onClick={() => handleMove(idx, 1)}
+                        aria-label="Move song down"
+                        className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                      >
+                        <ArrowDown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(idx)}
+                        aria-label="Remove song"
+                        className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Add song bar (owner only) */}
+      {isOwner && availableSongs.length > 0 && (
+        <div className="mt-6 flex flex-col gap-2 rounded-2xl border border-stone-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 sm:flex-row">
+          <select
+            value={addSongId}
+            onChange={(e) => setAddSongId(e.target.value)}
+            className="min-w-0 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-teal-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 sm:flex-1"
+          >
+            <option value="">Select a song to add...</option>
+            {availableSongs.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title} — {s.artist} ({s.originalKey})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!addSongId}
+            onClick={handleAddSong}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            Add Song
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}

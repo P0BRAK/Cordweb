@@ -1,0 +1,17 @@
+{
+  "name": "Cordweb — Guitar Chords & Lyrics",
+  "short_name": "Cordweb",
+  "description": "Guitar chord sheets, instant key transposition, shareable playlists, and landscape reading mode.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

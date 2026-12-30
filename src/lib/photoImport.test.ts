@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_GEMINI_MODEL,
+  FREE_TIER_FALLBACK_MODELS,
+  parseGeminiSongResponse,
+} from './photoImport';
+
+describe('parseGeminiSongResponse', () => {
+  it('parses clean Thai chord sheet JSON response', () => {
+    const raw = JSON.stringify({
+      title: 'เศษใจเหลือเหลือ',
+      artist: 'Dr. Fuu',
+      originalKey: 'E',
+      content: '[Intro]\n[A] [B] / [G#m] [C#m]\n\n[Hook]\n[A]เศษใจเหลือ[B]เหลือ',
+    });
+
+    const parsed = parseGeminiSongResponse(raw);
+    expect(parsed.title).toBe('เศษใจเหลือเหลือ');
+    expect(parsed.artist).toBe('Dr. Fuu');
+    expect(parsed.originalKey).toBe('E');
+    expect(parsed.content).toContain('[A]เศษใจเหลือ[B]เหลือ');
+  });
+
+  it('strips markdown code fences if present', () => {
+    const raw = '```json\n{"title":"Demo","artist":"Tester","originalKey":"G","content":"[G]Hello [D]world"}\n```';
+    const parsed = parseGeminiSongResponse(raw);
+    expect(parsed.title).toBe('Demo');
+    expect(parsed.originalKey).toBe('G');
+    expect(parsed.content).toBe('[G]Hello [D]world');
+  });
+
+  it('applies titleHint and artistHint overrides', () => {
+    const raw = JSON.stringify({
+      title: 'Wrong Title',
+      artist: 'Wrong Artist',
+      originalKey: 'Am',
+      content: '[Am]Test line',
+    });
+
+    const parsed = parseGeminiSongResponse(raw, {
+      titleHint: 'My Song Title',
+      artistHint: 'My Band',
+    });
+    expect(parsed.title).toBe('My Song Title');
+    expect(parsed.artist).toBe('My Band');
+  });
+
+  it('falls back to cleaned filename when title is blank', () => {
+    const raw = JSON.stringify({
+      title: '',
+      artist: '',
+      originalKey: 'F',
+      content: '[F]Oh Danny boy',
+    });
+
+    const parsed = parseGeminiSongResponse(raw, {
+      fallbackFileName: 'my_favorite-song.jpg',
+    });
+    expect(parsed.title).toBe('my favorite song');
+    expect(parsed.artist).toBe('Unknown Artist');
+  });
+
+  it('normalizes invalid or decorated keys safely', () => {
+    const rawEm = JSON.stringify({
+      title: 'Minor Tune',
+      artist: 'Artist',
+      originalKey: 'Key: Em7',
+      content: '[Em]Line one',
+    });
+    expect(parseGeminiSongResponse(rawEm).originalKey).toBe('Em');
+
+    const rawBad = JSON.stringify({
+      title: 'Bad Key',
+      artist: 'Artist',
+      originalKey: 'Unknown',
+      content: '[C]Line one',
+    });
+    expect(parseGeminiSongResponse(rawBad).originalKey).toBe('C');
+  });
+
+  it('converts plain-text chords-over-lyrics automatically when brackets are missing', () => {
+    const raw = JSON.stringify({
+      title: 'Plain Song',
+      artist: 'Artist',
+      originalKey: 'G',
+      content: 'Verse 1:\nG       C\nAmazing grace',
+    });
+
+    const parsed = parseGeminiSongResponse(raw);
+    expect(parsed.content).toContain('[Verse 1]');
+    expect(parsed.content).toContain('[G]Amazing [C]grace');
+  });
+
+  it('throws a clear error on invalid JSON or empty content', () => {
+    expect(() => parseGeminiSongResponse('not json')).toThrow(/invalid JSON/i);
+    expect(() =>
+      parseGeminiSongResponse(JSON.stringify({ title: 'Empty', content: '' }))
+    ).toThrow(/No chords or lyrics/i);
+  });
+
+  it('defaults to auto mode and excludes deprecated gemini-2.0-flash', () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe('auto');
+    expect(FREE_TIER_FALLBACK_MODELS).not.toContain('gemini-2.0-flash');
+    expect(FREE_TIER_FALLBACK_MODELS.length).toBeGreaterThan(0);
+  });
+});
