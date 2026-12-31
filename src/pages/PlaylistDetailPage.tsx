@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowDown,
@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Globe,
+  GripVertical,
   Lock,
   Minus,
   Plus,
@@ -15,8 +16,35 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatTransposeDelta, transposeKey } from '../lib/chords';
+import {
+  computeDropSlotFromMidpoints,
+  isNoOpDrop,
+  reorderPlaylistItems,
+} from '../lib/playlistOrder';
 import { getPlaylist, listSongs, savePlaylist } from '../services/dataService';
 import type { Playlist, Song } from '../types';
+
+interface DragState {
+  fromIndex: number;
+  dropSlot: number;
+  clientY: number;
+  offsetY: number;
+  left: number;
+  width: number;
+}
+
+function DropIndicator() {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none flex items-center py-0.5"
+    >
+      <span className="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-teal-600 bg-white dark:border-teal-400 dark:bg-zinc-900" />
+      <span className="h-1 flex-1 rounded-full bg-teal-600 dark:bg-teal-400" />
+      <span className="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-teal-600 bg-white dark:border-teal-400 dark:bg-zinc-900" />
+    </div>
+  );
+}
 
 export function PlaylistDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -28,6 +56,14 @@ export function PlaylistDetailPage() {
   const [loading, setLoading] = useState(true);
   const [addSongId, setAddSongId] = useState('');
   const [copied, setCopied] = useState(false);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const dragStateRef = useRef<DragState | null>(null);
+  const playlistRef = useRef<Playlist | null>(null);
+
+  dragStateRef.current = dragState;
+  playlistRef.current = playlist;
 
   useEffect(() => {
     if (!id) return;
@@ -60,6 +96,96 @@ export function PlaylistDetailPage() {
     setPlaylist(next);
     const saved = await savePlaylist(next);
     setPlaylist(saved);
+  };
+
+  const isDragging = dragState !== null;
+
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const current = dragStateRef.current;
+      const pl = playlistRef.current;
+      if (!current || !pl) return;
+
+      // Auto-scroll smoothly when dragging near top or bottom viewport edges
+      const edgeThreshold = 64;
+      if (e.clientY < edgeThreshold) {
+        window.scrollBy(0, -10);
+      } else if (e.clientY > window.innerHeight - edgeThreshold) {
+        window.scrollBy(0, 10);
+      }
+
+      const rects = pl.items.map((_, i) => {
+        const el = rowRefs.current[i];
+        if (!el) return { top: 0, height: 0 };
+        const r = el.getBoundingClientRect();
+        return { top: r.top, height: r.height };
+      });
+      const dropSlot = computeDropSlotFromMidpoints(e.clientY, rects);
+
+      setDragState((prev) =>
+        prev ? { ...prev, clientY: e.clientY, dropSlot } : null
+      );
+    };
+
+    const finishDrag = () => {
+      const current = dragStateRef.current;
+      const pl = playlistRef.current;
+      setDragState(null);
+      if (!current || !pl) return;
+      if (isNoOpDrop(current.fromIndex, current.dropSlot)) return;
+
+      const nextItems = reorderPlaylistItems(
+        pl.items,
+        current.fromIndex,
+        current.dropSlot
+      );
+      void persist({ ...pl, items: nextItems });
+    };
+
+    const cancelDrag = () => {
+      setDragState(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        cancelDrag();
+      }
+    };
+
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', cancelDrag);
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', cancelDrag);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isDragging]);
+
+  const startDrag = (idx: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rowEl = rowRefs.current[idx];
+    if (!rowEl) return;
+
+    e.preventDefault();
+    const rect = rowEl.getBoundingClientRect();
+    setDragState({
+      fromIndex: idx,
+      dropSlot: idx,
+      clientY: e.clientY,
+      offsetY: e.clientY - rect.top,
+      left: rect.left,
+      width: rect.width,
+    });
   };
 
   const handleCopyShare = async () => {
@@ -230,6 +356,13 @@ export function PlaylistDetailPage() {
       </div>
 
       {/* Song list */}
+      {isOwner && playlist.items.length > 1 && (
+        <p className="mb-2 flex items-center gap-1.5 text-xs text-stone-500 dark:text-zinc-400">
+          <GripVertical className="h-3.5 w-3.5" />
+          Drag the handle to reorder songs
+        </p>
+      )}
+
       <div className="space-y-2.5">
         {playlist.items.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center text-sm text-stone-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
@@ -238,22 +371,51 @@ export function PlaylistDetailPage() {
         ) : (
           playlist.items.map((item, idx) => {
             const song = songMap.get(item.songId);
+            const isBeingDragged = dragState?.fromIndex === idx;
+            const showDropBefore =
+              dragState !== null &&
+              dragState.dropSlot === idx &&
+              !isNoOpDrop(dragState.fromIndex, dragState.dropSlot);
+            const canDrag = isOwner && playlist.items.length > 1;
+
             if (!song) {
               return (
-                <div
-                  key={`${item.songId}-${idx}`}
-                  className="flex items-center justify-between rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs text-stone-500 dark:border-zinc-800 dark:bg-zinc-900/60"
-                >
-                  <span>Unavailable song ({item.songId})</span>
-                  {isOwner && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemove(idx)}
-                      className="text-red-600 hover:underline"
-                    >
-                      Remove
-                    </button>
-                  )}
+                <div key={`${item.songId}-${idx}`}>
+                  {showDropBefore && <DropIndicator />}
+                  <div
+                    ref={(el) => {
+                      rowRefs.current[idx] = el;
+                    }}
+                    className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs text-stone-500 transition-all ${
+                      isBeingDragged
+                        ? 'border-dashed border-teal-400 bg-teal-50/40 opacity-45 dark:border-teal-600 dark:bg-teal-950/20'
+                        : 'border-stone-200 bg-stone-50 dark:border-zinc-800 dark:bg-zinc-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {canDrag && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => startDrag(idx, e)}
+                          aria-label="Drag to reorder song"
+                          title="Drag to reorder"
+                          className="flex h-7 w-7 shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-lg text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 active:cursor-grabbing dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </button>
+                      )}
+                      <span>Unavailable song ({item.songId})</span>
+                    </div>
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(idx)}
+                        className="text-red-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             }
@@ -261,99 +423,169 @@ export function PlaylistDetailPage() {
             const targetKey = transposeKey(song.originalKey, item.transposeSteps);
 
             return (
-              <div
-                key={`${item.songId}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs dark:border-zinc-800 dark:bg-zinc-900"
-              >
-                <Link
-                  to={`/song/${song.id}?playlist=${playlist.id}`}
-                  className="group flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1"
+              <div key={`${item.songId}-${idx}`}>
+                {showDropBefore && <DropIndicator />}
+                <div
+                  ref={(el) => {
+                    rowRefs.current[idx] = el;
+                  }}
+                  className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-xs transition-all ${
+                    isBeingDragged
+                      ? 'border-dashed border-teal-400 bg-teal-50/40 opacity-45 dark:border-teal-600 dark:bg-teal-950/20'
+                      : 'border-stone-200 bg-white dark:border-zinc-800 dark:bg-zinc-900'
+                  }`}
                 >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-stone-100 font-mono text-xs font-bold text-stone-500 dark:bg-zinc-800 dark:text-zinc-400">
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <h3 className="truncate text-sm font-bold text-stone-900 group-hover:text-teal-700 dark:text-zinc-100 dark:group-hover:text-teal-400">
-                      {song.title}
-                    </h3>
-                    <p className="truncate text-xs text-stone-500 dark:text-zinc-400">
-                      {song.artist}
-                      {item.note ? ` · ${item.note}` : ''}
-                    </p>
-                  </div>
-                </Link>
-
-                {/* Saved key display / inline transpose controls for owner */}
-                <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
-                  {isOwner ? (
-                    <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
+                  <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-1">
+                    {canDrag && (
                       <button
                         type="button"
-                        onClick={() => handleKeyDelta(idx, -1)}
-                        aria-label="Lower key"
-                        className="flex h-6.5 w-6.5 items-center justify-center rounded-lg hover:bg-white dark:hover:bg-zinc-900"
+                        onPointerDown={(e) => startDrag(idx, e)}
+                        aria-label={`Drag to reorder ${song.title}`}
+                        title="Drag to reorder"
+                        className="flex h-8 w-7 shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-lg text-stone-400 transition-colors hover:bg-stone-100 hover:text-teal-700 active:cursor-grabbing dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-teal-400"
                       >
-                        <Minus className="h-3.5 w-3.5" />
+                        <GripVertical className="h-4.5 w-4.5" />
                       </button>
-                      <span className="min-w-[54px] text-center font-mono text-xs font-bold text-teal-800 dark:text-teal-300">
-                        {targetKey}
-                        {item.transposeSteps !== 0 && (
-                          <span className="ml-1 text-[10px] opacity-75">
-                            ({formatTransposeDelta(item.transposeSteps)})
-                          </span>
-                        )}
+                    )}
+                    <Link
+                      to={`/song/${song.id}?playlist=${playlist.id}`}
+                      className="group flex min-w-0 flex-1 items-center gap-3"
+                    >
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-stone-100 font-mono text-xs font-bold text-stone-500 dark:bg-zinc-800 dark:text-zinc-400">
+                        {idx + 1}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => handleKeyDelta(idx, 1)}
-                        aria-label="Raise key"
-                        className="flex h-6.5 w-6.5 items-center justify-center rounded-lg hover:bg-white dark:hover:bg-zinc-900"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="rounded-lg bg-teal-50 px-2.5 py-1 font-mono text-xs font-bold text-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
-                      Key {targetKey}
-                    </span>
-                  )}
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-bold text-stone-900 group-hover:text-teal-700 dark:text-zinc-100 dark:group-hover:text-teal-400">
+                          {song.title}
+                        </h3>
+                        <p className="truncate text-xs text-stone-500 dark:text-zinc-400">
+                          {song.artist}
+                          {item.note ? ` · ${item.note}` : ''}
+                        </p>
+                      </div>
+                    </Link>
+                  </div>
 
-                  {isOwner && (
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => handleMove(idx, -1)}
-                        aria-label="Move song up"
-                        className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                      >
-                        <ArrowUp className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === playlist.items.length - 1}
-                        onClick={() => handleMove(idx, 1)}
-                        aria-label="Move song down"
-                        className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                      >
-                        <ArrowDown className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemove(idx)}
-                        aria-label="Remove song"
-                        className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  )}
+                  {/* Saved key display / inline transpose controls for owner */}
+                  <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
+                    {isOwner ? (
+                      <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
+                        <button
+                          type="button"
+                          onClick={() => handleKeyDelta(idx, -1)}
+                          aria-label="Lower key"
+                          className="flex h-6.5 w-6.5 items-center justify-center rounded-lg hover:bg-white dark:hover:bg-zinc-900"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="min-w-[54px] text-center font-mono text-xs font-bold text-teal-800 dark:text-teal-300">
+                          {targetKey}
+                          {item.transposeSteps !== 0 && (
+                            <span className="ml-1 text-[10px] opacity-75">
+                              ({formatTransposeDelta(item.transposeSteps)})
+                            </span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleKeyDelta(idx, 1)}
+                          aria-label="Raise key"
+                          className="flex h-6.5 w-6.5 items-center justify-center rounded-lg hover:bg-white dark:hover:bg-zinc-900"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="rounded-lg bg-teal-50 px-2.5 py-1 font-mono text-xs font-bold text-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
+                        Key {targetKey}
+                      </span>
+                    )}
+
+                    {isOwner && (
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMove(idx, -1)}
+                          aria-label="Move song up"
+                          className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === playlist.items.length - 1}
+                          onClick={() => handleMove(idx, 1)}
+                          aria-label="Move song down"
+                          className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemove(idx)}
+                          aria-label="Remove song"
+                          className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
           })
         )}
+
+        {dragState !== null &&
+          dragState.dropSlot === playlist.items.length &&
+          !isNoOpDrop(dragState.fromIndex, dragState.dropSlot) && <DropIndicator />}
       </div>
+
+      {/* Floating drag preview card */}
+      {dragState !== null && (() => {
+        const draggedItem = playlist.items[dragState.fromIndex];
+        if (!draggedItem) return null;
+        const draggedSong = songMap.get(draggedItem.songId);
+        const draggedKey = draggedSong
+          ? transposeKey(draggedSong.originalKey, draggedItem.transposeSteps)
+          : null;
+
+        return (
+          <div
+            aria-hidden="true"
+            style={{
+              top: `${dragState.clientY - dragState.offsetY}px`,
+              left: `${dragState.left}px`,
+              width: `${dragState.width}px`,
+            }}
+            className="pointer-events-none fixed z-50 flex items-center justify-between gap-3 rounded-2xl border border-teal-500 bg-white/95 px-4 py-3 shadow-xl ring-2 ring-teal-600/30 backdrop-blur-xs dark:bg-zinc-900/95"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <GripVertical className="h-4.5 w-4.5 shrink-0 text-teal-700 dark:text-teal-400" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-teal-100 font-mono text-xs font-bold text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+                {dragState.fromIndex + 1}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-stone-900 dark:text-zinc-100">
+                  {draggedSong ? draggedSong.title : `Unavailable song (${draggedItem.songId})`}
+                </p>
+                {draggedSong && (
+                  <p className="truncate text-xs text-stone-500 dark:text-zinc-400">
+                    {draggedSong.artist}
+                  </p>
+                )}
+              </div>
+            </div>
+            {draggedKey && (
+              <span className="shrink-0 rounded-lg bg-teal-50 px-2.5 py-1 font-mono text-xs font-bold text-teal-800 dark:bg-teal-950/70 dark:text-teal-300">
+                {draggedKey}
+              </span>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Add song bar (owner only) */}
       {isOwner && availableSongs.length > 0 && (

@@ -71,12 +71,6 @@ a {
   line-height: 1.42;
 }
 
-.mono-sheet-line {
-  font-family: var(--font-mono), "Noto Sans Thai", "Courier New", monospace;
-  white-space: pre;
-  line-height: 1.42;
-}
-
 /* Dynamic top-to-bottom, left-to-right columns filling available viewport width */
 .sections-columns {
   column-width: 265px;

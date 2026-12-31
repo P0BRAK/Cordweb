@@ -1,11 +1,8 @@
 import { useMemo, type Ref } from 'react';
 import {
-  formatLineToMonospacePair,
   parseChordPro,
-  splitLineIntoPhrases,
 } from '../lib/chordpro';
 import type {
-  AlignmentMode,
   ChordSegment,
   ParsedLine,
   ParsedSection,
@@ -16,8 +13,7 @@ interface ChordSheetProps {
   content: string;
   transposeSteps: number;
   preferFlats: boolean;
-  layout: 'portrait' | 'sections' | 'phrases';
-  alignmentMode?: AlignmentMode;
+  layout: 'portrait' | 'sections';
   fontSize?: number;
   compactFit?: boolean;
   forcedColumns?: number;
@@ -101,11 +97,9 @@ function groupSegmentsIntoWords(segments: ChordSegment[]): ChordSegment[][] {
 function SegmentLine({
   segments,
   isInstrumental = false,
-  alignmentMode = 'paired',
 }: {
   segments: ChordSegment[];
   isInstrumental?: boolean;
-  alignmentMode?: AlignmentMode;
 }) {
   if (isInstrumental) {
     return (
@@ -135,26 +129,6 @@ function SegmentLine({
     );
   }
 
-  if (alignmentMode === 'mono') {
-    const { chordLine, lyricLine } = formatLineToMonospacePair({
-      segments,
-      isInstrumental: false,
-      isEmpty: false,
-    });
-    return (
-      <div className="overflow-x-auto pb-0.5">
-        {chordLine && (
-          <div className="mono-sheet-line font-bold text-teal-700 dark:text-teal-400">
-            {chordLine}
-          </div>
-        )}
-        <div className="mono-sheet-line text-stone-900 dark:text-zinc-100">
-          {lyricLine || '\u00A0'}
-        </div>
-      </div>
-    );
-  }
-
   const wordGroups = groupSegmentsIntoWords(segments);
 
   return (
@@ -180,12 +154,10 @@ function SegmentLine({
 function SectionBlock({
   section,
   mode,
-  alignmentMode,
   compactFit = false,
 }: {
   section: ParsedSection;
   mode: 'portrait' | 'sections';
-  alignmentMode: AlignmentMode;
   compactFit?: boolean;
 }) {
   const style = SECTION_STYLES[section.kind];
@@ -224,77 +196,9 @@ function SectionBlock({
               key={idx}
               segments={line.segments}
               isInstrumental={line.isInstrumental}
-              alignmentMode={alignmentMode}
             />
           )
         )}
-      </div>
-    </section>
-  );
-}
-
-function PhraseSectionBlock({
-  section,
-  alignmentMode,
-  compactFit = false,
-}: {
-  section: ParsedSection;
-  alignmentMode: AlignmentMode;
-  compactFit?: boolean;
-}) {
-  const style = SECTION_STYLES[section.kind];
-
-  // Expand all lines inside this section into clear horizontal phrase blocks
-  const phraseItems = section.lines.flatMap((line, lineIdx) => {
-    if (line.isEmpty) return [];
-    const phrases = splitLineIntoPhrases(line, 34);
-    return phrases.map((p) => ({
-      key: `${lineIdx}-${p.id}`,
-      segments: p.segments,
-      isInstrumental: line.isInstrumental,
-    }));
-  });
-
-  return (
-    <section
-      className={`border shadow-xs ${style.card} ${
-        compactFit ? 'rounded-xl p-2.5' : 'rounded-2xl p-4'
-      }`}
-    >
-      <div
-        className={`flex items-center gap-2 border-b border-stone-200/70 dark:border-zinc-700/70 ${
-          compactFit ? 'mb-1.5 pb-1' : 'mb-3 pb-2'
-        }`}
-      >
-        <span
-          className={`inline-flex items-center rounded-md font-bold uppercase tracking-wider ${style.badge} ${
-            compactFit ? 'px-1.5 py-0.5 text-[0.72em] leading-none' : 'px-2 py-0.5 text-[11px]'
-          }`}
-        >
-          {section.title}
-        </span>
-      </div>
-
-      {/* Horizontal phrase-by-phrase grid: fills available width dynamically */}
-      <div
-        className={`grid [grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))] ${
-          compactFit ? 'gap-x-2.5 gap-y-1.5' : 'gap-x-4 gap-y-3'
-        }`}
-      >
-        {phraseItems.map((item) => (
-          <div
-            key={item.key}
-            className={`flex items-end overflow-x-auto border border-stone-200/60 bg-white/75 dark:border-zinc-800/80 dark:bg-zinc-950/45 ${
-              compactFit ? 'rounded-lg px-2 py-1' : 'rounded-xl px-3 py-2'
-            }`}
-          >
-            <SegmentLine
-              segments={item.segments}
-              isInstrumental={item.isInstrumental}
-              alignmentMode={alignmentMode}
-            />
-          </div>
-        ))}
       </div>
     </section>
   );
@@ -305,7 +209,6 @@ export function ChordSheet({
   transposeSteps,
   preferFlats,
   layout,
-  alignmentMode = 'paired',
   fontSize = 16,
   compactFit = false,
   forcedColumns,
@@ -323,26 +226,6 @@ export function ChordSheet({
         className="rounded-2xl border border-dashed border-stone-300 p-8 text-center text-sm text-stone-500 dark:border-zinc-700 dark:text-zinc-400"
       >
         No chords or lyrics to display yet.
-      </div>
-    );
-  }
-
-  if (layout === 'phrases') {
-    return (
-      <div
-        ref={sheetRef}
-        data-fit-sheet="true"
-        className={compactFit ? 'space-y-2' : 'space-y-4'}
-        style={{ fontSize: `${compactFit ? fontSize : Math.max(fontSize, 15)}px` }}
-      >
-        {sections.map((section) => (
-          <PhraseSectionBlock
-            key={section.id}
-            section={section}
-            alignmentMode={alignmentMode}
-            compactFit={compactFit}
-          />
-        ))}
       </div>
     );
   }
@@ -365,7 +248,6 @@ export function ChordSheet({
             key={section.id}
             section={section}
             mode="sections"
-            alignmentMode={alignmentMode}
             compactFit={compactFit}
           />
         ))}
@@ -386,7 +268,6 @@ export function ChordSheet({
           key={section.id}
           section={section}
           mode="portrait"
-          alignmentMode={alignmentMode}
           compactFit={compactFit}
         />
       ))}

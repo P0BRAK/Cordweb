@@ -27,7 +27,7 @@ import {
   listSongs,
   saveSong,
 } from '../services/dataService';
-import type { AlignmentMode, Song, SpellingPreference } from '../types';
+import type { Song, SpellingPreference } from '../types';
 
 const EMPTY_FORM = {
   id: '',
@@ -55,8 +55,7 @@ export function AdminPage() {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [previewSteps, setPreviewSteps] = useState(0);
-  const [previewLayout, setPreviewLayout] = useState<'portrait' | 'sections' | 'phrases'>('portrait');
-  const [previewAlignment, setPreviewAlignment] = useState<AlignmentMode>('paired');
+  const [previewLayout, setPreviewLayout] = useState<'portrait' | 'sections'>('portrait');
   const [showConverter, setShowConverter] = useState(false);
   const [showPhotoImport, setShowPhotoImport] = useState(false);
   const [plainInput, setPlainInput] = useState('');
@@ -378,7 +377,7 @@ export function AdminPage() {
                   value={form.content}
                   onChange={(e) => setForm({ ...form, content: e.target.value })}
                   rows={16}
-                  className="mono-sheet-line w-full flex-1 overflow-x-auto rounded-2xl border border-stone-300 bg-stone-50 p-3.5 text-xs text-stone-900 focus:border-teal-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="w-full flex-1 overflow-x-auto whitespace-pre rounded-2xl border border-stone-300 bg-stone-50 p-3.5 font-mono text-xs leading-relaxed text-stone-900 focus:border-teal-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
               </div>
 
@@ -389,30 +388,6 @@ export function AdminPage() {
                     Live Preview
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5 text-[11px] font-bold dark:border-zinc-700 dark:bg-zinc-800">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewAlignment('paired')}
-                        className={`rounded-md px-2 py-0.5 ${
-                          previewAlignment === 'paired'
-                            ? 'bg-white text-teal-800 shadow-xs dark:bg-zinc-900 dark:text-teal-300'
-                            : 'text-stone-600 dark:text-zinc-400'
-                        }`}
-                      >
-                        Paired
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewAlignment('mono')}
-                        className={`rounded-md px-2 py-0.5 font-mono ${
-                          previewAlignment === 'mono'
-                            ? 'bg-white text-teal-800 shadow-xs dark:bg-zinc-900 dark:text-teal-300'
-                            : 'text-stone-600 dark:text-zinc-400'
-                        }`}
-                      >
-                        Mono 1:1
-                      </button>
-                    </div>
                     <div className="flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 p-0.5 text-xs dark:border-zinc-700 dark:bg-zinc-800">
                       <button
                         type="button"
@@ -435,13 +410,12 @@ export function AdminPage() {
                     <select
                       value={previewLayout}
                       onChange={(e) =>
-                        setPreviewLayout(e.target.value as 'portrait' | 'sections' | 'phrases')
+                        setPreviewLayout(e.target.value as 'portrait' | 'sections')
                       }
                       className="rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-xs font-semibold dark:border-zinc-700 dark:bg-zinc-800"
                     >
                       <option value="portrait">Portrait</option>
                       <option value="sections">Landscape: Sections</option>
-                      <option value="phrases">Landscape: Phrases</option>
                     </select>
                   </div>
                 </div>
@@ -452,7 +426,6 @@ export function AdminPage() {
                     transposeSteps={previewSteps}
                     preferFlats={shouldPreferFlats(previewKey)}
                     layout={previewLayout}
-                    alignmentMode={previewAlignment}
                     fontSize={14}
                   />
                 </div>

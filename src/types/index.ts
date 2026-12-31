@@ -7,9 +7,7 @@ export type SectionKind =
   | 'other';
 
 export type SpellingPreference = 'auto' | 'sharp' | 'flat';
-export type LandscapeLayoutMode = 'sections' | 'phrases';
-export type ViewMode = 'auto' | 'portrait' | 'sections' | 'phrases';
-export type AlignmentMode = 'paired' | 'mono';
+export type ViewMode = 'auto' | 'portrait' | 'sections';
 
 export interface Song {
   id: string;
@@ -73,9 +71,4 @@ export interface ParsedSection {
   title: string;
   kind: SectionKind;
   lines: ParsedLine[];
-}
-
-export interface PhraseRow {
-  id: string;
-  segments: ChordSegment[];
 }

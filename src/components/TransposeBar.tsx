@@ -13,11 +13,10 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Rows3,
   Smartphone,
 } from 'lucide-react';
 import { formatTransposeDelta, getCapoSuggestion } from '../lib/chords';
-import type { AlignmentMode, SpellingPreference, ViewMode } from '../types';
+import type { SpellingPreference, ViewMode } from '../types';
 
 interface TransposeBarProps {
   originalKey: string;
@@ -30,11 +29,9 @@ interface TransposeBarProps {
   displayFontSize?: number;
   onFontSizeChange: (next: number) => void;
   viewMode: ViewMode;
-  effectiveLayout: 'portrait' | 'sections' | 'phrases';
+  effectiveLayout: 'portrait' | 'sections';
   isAutoLandscape: boolean;
   onViewModeChange: (mode: ViewMode) => void;
-  alignmentMode: AlignmentMode;
-  onAlignmentModeChange: (mode: AlignmentMode) => void;
   autoScroll: boolean;
   onToggleAutoScroll: () => void;
   scrollSpeed: number;
@@ -67,8 +64,6 @@ export function TransposeBar({
   effectiveLayout,
   isAutoLandscape,
   onViewModeChange,
-  alignmentMode,
-  onAlignmentModeChange,
   autoScroll,
   onToggleAutoScroll,
   scrollSpeed,
@@ -259,41 +254,7 @@ export function TransposeBar({
             <Columns2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Sections</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => onViewModeChange('phrases')}
-            title="Landscape phrase-by-phrase horizontal rows"
-            className={`flex h-7.5 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors ${
-              effectiveLayout === 'phrases'
-                ? 'bg-white text-teal-800 shadow-xs dark:bg-zinc-900 dark:text-teal-300'
-                : 'text-stone-600 hover:text-stone-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Rows3 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Phrases</span>
-          </button>
         </div>
-
-        {/* Monospace 1:1 alignment toggle */}
-        <button
-          type="button"
-          onClick={() =>
-            onAlignmentModeChange(alignmentMode === 'mono' ? 'paired' : 'mono')
-          }
-          title={
-            alignmentMode === 'mono'
-              ? 'Switch to paired word-unit alignment'
-              : 'Switch to exact 1:1 monospace alignment (horizontal scroll on narrow screens)'
-          }
-          className={`flex h-9.5 shrink-0 items-center gap-1 rounded-xl border px-2.5 font-mono text-xs font-bold transition-colors ${
-            alignmentMode === 'mono'
-              ? 'border-teal-600 bg-teal-50 text-teal-800 dark:border-teal-600 dark:bg-teal-950/70 dark:text-teal-300'
-              : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-700'
-          }`}
-        >
-          Mono
-        </button>
 
         <div className="h-6 w-px shrink-0 bg-stone-200 dark:bg-zinc-700" />
 

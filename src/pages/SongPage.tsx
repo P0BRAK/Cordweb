@@ -27,7 +27,7 @@ import {
   saveUserSongKey,
   updateSongGlobalDefaultKey,
 } from '../services/dataService';
-import type { AlignmentMode, Playlist, SavedSongKey, Song, SpellingPreference, ViewMode } from '../types';
+import type { Playlist, SavedSongKey, Song, SpellingPreference, ViewMode } from '../types';
 
 export function SongPage() {
   const { id } = useParams<{ id: string }>();
@@ -46,8 +46,7 @@ export function SongPage() {
   const [loading, setLoading] = useState(true);
   const [transposeSteps, setTransposeSteps] = useState(0);
   const [spelling, setSpelling] = useState<SpellingPreference>('auto');
-  const [viewMode, setViewMode] = useState<ViewMode>('portrait');
-  const [alignmentMode, setAlignmentMode] = useState<AlignmentMode>('paired');
+  const [viewMode, setViewMode] = useState<ViewMode>('auto');
   const [fontSize, setFontSize] = useState(16);
   const [autoScroll, setAutoScroll] = useState(false);
   const [scrollSpeed, setScrollSpeed] = useState(2);
@@ -261,7 +260,7 @@ export function SongPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const effectiveLayout: 'portrait' | 'sections' | 'phrases' = useMemo(() => {
+  const effectiveLayout: 'portrait' | 'sections' = useMemo(() => {
     if (viewMode === 'auto') {
       return isLandscape ? 'sections' : 'portrait';
     }
@@ -307,23 +306,19 @@ export function SongPage() {
 
     const stageW = stageSize.width;
     const stageH = stageSize.height;
-    const isPhrases = effectiveLayout === 'phrases';
 
     const prevFontSize = el.style.fontSize;
-    const prevColCount = el.style.columnCount;
 
     const measureFits = (size: number, cols: number): boolean => {
       el.style.fontSize = `${size}px`;
-      if (!isPhrases) {
-        el.style.columnCount = String(cols);
-      }
+      el.style.columnCount = String(cols);
       // Small 2px tolerance prevents sub-pixel rounding from flickering overflow
       return el.scrollHeight <= stageH + 1 && el.scrollWidth <= stageW + 2;
     };
 
     const minSize = 7;
-    const maxSize = isPhrases ? 22 : 24;
-    const maxCols = isPhrases ? 1 : computeMaxFitColumns(stageW, sectionCount);
+    const maxSize = 24;
+    const maxCols = computeMaxFitColumns(stageW, sectionCount);
 
     const candidates: Array<{ columns: number; fontSize: number; fits: boolean }> = [];
 
@@ -353,17 +348,13 @@ export function SongPage() {
     const winner = pickBestFitLayout(candidates);
     const nextResult = {
       fontSize: winner.fontSize,
-      columns: isPhrases ? 1 : winner.columns,
+      columns: winner.columns,
       overflow: !winner.fits,
     };
 
     // Apply winning styles immediately to avoid any visual flicker
     el.style.fontSize = `${nextResult.fontSize}px`;
-    if (!isPhrases) {
-      el.style.columnCount = String(nextResult.columns);
-    } else {
-      el.style.columnCount = prevColCount;
-    }
+    el.style.columnCount = String(nextResult.columns);
 
     setFitResult((prev) =>
       prev.fontSize === nextResult.fontSize &&
@@ -382,7 +373,6 @@ export function SongPage() {
     stageSize.width,
     stageSize.height,
     effectiveLayout,
-    alignmentMode,
     transposeSteps,
     preferFlats,
     sectionCount,
@@ -532,8 +522,6 @@ export function SongPage() {
           effectiveLayout={effectiveLayout}
           isAutoLandscape={viewMode === 'auto' && isLandscape}
           onViewModeChange={setViewMode}
-          alignmentMode={alignmentMode}
-          onAlignmentModeChange={setAlignmentMode}
           autoScroll={autoScroll}
           onToggleAutoScroll={() => setAutoScroll((v) => !v)}
           scrollSpeed={scrollSpeed}
@@ -653,7 +641,7 @@ export function SongPage() {
                 {isLandscape && effectiveLayout !== 'portrait' && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-teal-100/80 px-2 py-0.5 text-[11px] font-semibold text-teal-800 dark:bg-teal-950 dark:text-teal-300">
                     <RotateCw className="h-3 w-3" />
-                    Landscape · {effectiveLayout === 'phrases' ? 'Phrase Rows' : 'Section Cards'}
+                    Landscape · Section Cards
                   </span>
                 )}
               </div>
@@ -685,10 +673,9 @@ export function SongPage() {
               transposeSteps={transposeSteps}
               preferFlats={preferFlats}
               layout={effectiveLayout}
-              alignmentMode={alignmentMode}
               fontSize={fitResult.fontSize}
               compactFit
-              forcedColumns={effectiveLayout === 'phrases' ? undefined : fitResult.columns}
+              forcedColumns={fitResult.columns}
             />
           </div>
         ) : (
@@ -697,7 +684,6 @@ export function SongPage() {
             transposeSteps={transposeSteps}
             preferFlats={preferFlats}
             layout={effectiveLayout}
-            alignmentMode={alignmentMode}
             fontSize={fontSize}
           />
         )}
@@ -705,7 +691,7 @@ export function SongPage() {
         {/* Helpful mobile orientation tip when in portrait */}
         {!isLandscape && !isFullScreen && (
           <p className="mt-8 text-center text-xs text-stone-400 dark:text-zinc-500">
-            Tip: Rotate your phone or tablet sideways for automatic horizontal landscape sections, or tap <strong>Phrases</strong> above to split lyrics into wide horizontal lines.
+            Tip: Rotate your phone or tablet sideways for automatic horizontal landscape sections.
           </p>
         )}
       </main>
