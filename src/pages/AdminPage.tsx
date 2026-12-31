@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   Edit3,
   Eye,
@@ -48,7 +48,7 @@ const EMPTY_FORM = {
 const SECTION_SNIPPETS = ['[Intro]', '[Verse 1]', '[Verse 2]', '[Hook]', '[Bridge]', '[Outro]'];
 
 export function AdminPage() {
-  const { user, signInWithGoogle } = useAuth();
+  const { user, loading: authLoading, signInWithGoogle } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [songs, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
@@ -191,7 +191,20 @@ export function AdminPage() {
     }));
   };
 
-  if (!user?.isAdmin) {
+  if (authLoading) {
+    return (
+      <main className="mx-auto w-full max-w-4xl px-4 py-12">
+        <div className="h-8 w-56 animate-pulse rounded-lg bg-stone-200 dark:bg-zinc-800" />
+        <div className="mt-6 h-64 animate-pulse rounded-2xl bg-stone-100 dark:bg-zinc-900" />
+      </main>
+    );
+  }
+
+  if (user && !user.isAdmin) {
+    return <Navigate to="/" replace />;
+  }
+
+  if (!user) {
     return (
       <main className="mx-auto max-w-lg px-4 py-20 text-center">
         <ShieldAlert className="mx-auto mb-3 h-12 w-12 text-amber-500" />
@@ -202,22 +215,13 @@ export function AdminPage() {
           Only administrators can add, edit, or remove songs from the shared library. Regular
           users can search, transpose keys, and create shareable playlists.
         </p>
-        {!user ? (
-          <button
-            type="button"
-            onClick={signInWithGoogle}
-            className="mt-5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
-          >
-            Sign in with Google
-          </button>
-        ) : (
-          <Link
-            to="/"
-            className="mt-5 inline-flex rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
-          >
-            Browse Songs
-          </Link>
-        )}
+        <button
+          type="button"
+          onClick={signInWithGoogle}
+          className="mt-5 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
+        >
+          Sign in with Google
+        </button>
       </main>
     );
   }

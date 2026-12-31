@@ -16,7 +16,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useOrientation } from '../hooks/useOrientation';
 
 export function Navbar() {
-  const { user, isDemoMode, demoRole, setDemoRole, signInWithGoogle, signOut } = useAuth();
+  const { user, loading, isDemoMode, demoRole, setDemoRole, signInWithGoogle, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { isCompactLandscape } = useOrientation();
   const location = useLocation();
@@ -24,11 +24,12 @@ export function Navbar() {
 
   const isSongView = location.pathname.startsWith('/song/');
   const compact = isSongView && isCompactLandscape;
+  const isAdmin = !loading && Boolean(user?.isAdmin);
 
   const navLinks = [
     { to: '/', label: 'Songs', icon: Guitar },
     { to: '/playlists', label: 'Playlists', icon: ListMusic },
-    ...(user?.isAdmin ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
+    ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
   ];
 
   const isActive = (to: string) =>
@@ -59,26 +60,27 @@ export function Navbar() {
           </span>
         </Link>
 
-        {/* Desktop nav */}
-        <nav className="hidden items-center gap-1 md:flex">
-          {navLinks.map(({ to, label, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
-                isActive(to)
-                  ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
-                  : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              {label}
-            </Link>
-          ))}
-        </nav>
+        {/* Right actions (including desktop nav aligned right) */}
+        <div className="ml-auto flex items-center gap-2">
+          <nav className="hidden items-center gap-1 md:flex">
+            {navLinks.map(({ to, label, icon: Icon }) => (
+              <Link
+                key={to}
+                to={to}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  isActive(to)
+                    ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
+                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </Link>
+            ))}
+          </nav>
 
-        {/* Right actions */}
-        <div className="flex items-center gap-2">
+          <div className="hidden h-5 w-px bg-stone-200 dark:bg-zinc-800 md:block" />
+
           {isDemoMode && !compact && (
             <div className="hidden items-center gap-1 rounded-full border border-amber-200 bg-amber-50 p-0.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/40 sm:flex">
               <span className="px-2 font-semibold text-amber-800 dark:text-amber-300">
@@ -114,27 +116,22 @@ export function Navbar() {
           {/* Auth control */}
           {user ? (
             <div className="hidden items-center gap-2 md:flex">
-              <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 pl-1.5 pr-3 py-1 text-xs dark:border-zinc-800 dark:bg-zinc-900">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName}
-                    className="h-6 w-6 rounded-full object-cover"
-                  />
-                ) : (
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-teal-700 text-[11px] font-bold text-white">
-                    {user.displayName.charAt(0).toUpperCase()}
-                  </span>
-                )}
-                <span className="max-w-[110px] truncate font-semibold text-stone-800 dark:text-zinc-200">
-                  {user.displayName}
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName}
+                  title={isAdmin ? `${user.displayName} (Admin)` : user.displayName}
+                  referrerPolicy="no-referrer"
+                  className="h-8.5 w-8.5 rounded-full border border-stone-200 object-cover dark:border-zinc-700"
+                />
+              ) : (
+                <span
+                  title={isAdmin ? `${user.displayName} (Admin)` : user.displayName}
+                  className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-teal-600 bg-teal-700 text-xs font-bold text-white"
+                >
+                  {user.displayName.charAt(0).toUpperCase()}
                 </span>
-                {user.isAdmin && (
-                  <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal-800 dark:bg-teal-900/60 dark:text-teal-300">
-                    Admin
-                  </span>
-                )}
-              </div>
+              )}
               <button
                 type="button"
                 onClick={signOut}
@@ -216,7 +213,7 @@ export function Navbar() {
                 <div>
                   <p className="text-sm font-semibold text-stone-900 dark:text-zinc-100">
                     {user.displayName}
-                    {user.isAdmin && (
+                    {isAdmin && (
                       <span className="ml-2 rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-teal-800 dark:bg-teal-900/60 dark:text-teal-300">
                         Admin
                       </span>

@@ -19,7 +19,7 @@ export const configuredAdminEmails: string[] = (
   import.meta.env.VITE_ADMIN_EMAILS || ''
 )
   .split(',')
-  .map((e: string) => e.trim().toLowerCase())
+  .map((e: string) => e.trim().replace(/^["']|["']$/g, '').toLowerCase())
   .filter(Boolean);
 
 let app: FirebaseApp | null = null;

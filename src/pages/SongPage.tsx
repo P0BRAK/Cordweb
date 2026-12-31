@@ -33,7 +33,8 @@ export function SongPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const isAdmin = !authLoading && Boolean(user?.isAdmin);
   const { isLandscape, isCompactLandscape } = useOrientation();
 
   const playlistId = searchParams.get('playlist');
@@ -454,7 +455,7 @@ export function SongPage() {
   };
 
   const handleSaveGlobalKey = async () => {
-    if (!song || !user?.isAdmin) return;
+    if (!song || !user || !isAdmin) return;
     setSavingKey(true);
     try {
       const updated = await updateSongGlobalDefaultKey(song, transposeSteps, spelling);
@@ -533,7 +534,7 @@ export function SongPage() {
           fitToPage={fitToPage}
           onToggleFitToPage={handleToggleFitToPage}
           isKeySaved={isKeySaved}
-          isAdmin={Boolean(user?.isAdmin)}
+          isAdmin={isAdmin}
           savingKey={savingKey}
           onSavePersonalKey={() => {
             void handleSavePersonalKey();
@@ -647,7 +648,7 @@ export function SongPage() {
               </div>
             </div>
 
-            {user?.isAdmin && !isFullScreen && (
+            {isAdmin && !isFullScreen && (
               <Link
                 to={`/admin?edit=${song.id}`}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 shadow-xs hover:border-teal-400 hover:text-teal-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"

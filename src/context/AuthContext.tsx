@@ -47,10 +47,10 @@ const DEMO_USERS: Record<Exclude<DemoRole, 'guest'>, UserProfile> = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 function getInitialDemoRole(): DemoRole {
-  if (typeof window === 'undefined') return 'admin';
+  if (typeof window === 'undefined') return 'guest';
   const stored = localStorage.getItem(DEMO_ROLE_KEY);
   if (stored === 'admin' || stored === 'user' || stored === 'guest') return stored;
-  return 'admin';
+  return 'guest';
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -69,32 +69,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(DEMO_ROLE_KEY, demoRole);
   }, [isDemoMode, demoRole]);
 
-  // Firebase Auth listener
+  // Firebase Auth listener with sequence guard so stale admin checks never overwrite newer auth state
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) return;
 
+    let authSeq = 0;
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      const seq = ++authSeq;
+
       if (!fbUser) {
         setUser(null);
         setLoading(false);
         return;
       }
 
-      const email = (fbUser.email || '').toLowerCase();
-      const envAdmin = configuredAdminEmails.includes(email);
+      setLoading(true);
+      const email = (fbUser.email || '').trim().toLowerCase();
+      const envAdmin = Boolean(email) && configuredAdminEmails.includes(email);
       const firestoreAdmin = email ? await checkIsAdminInFirestore(email) : false;
+
+      if (seq !== authSeq) return;
 
       setUser({
         uid: fbUser.uid,
         email: fbUser.email || '',
         displayName: fbUser.displayName || email || 'Guitarist',
         photoURL: fbUser.photoURL || undefined,
-        isAdmin: envAdmin || firestoreAdmin,
+        isAdmin: Boolean(email) && (firestoreAdmin || envAdmin),
       });
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      authSeq += 1;
+      unsubscribe();
+    };
   }, []);
 
   const setDemoRole = (role: DemoRole) => {
@@ -120,8 +130,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     if (isDemoMode) {
       setDemoRoleState('guest');
+      setUser(null);
       return;
     }
+    setUser(null);
     if (!auth) return;
     await firebaseSignOut(auth);
   };
