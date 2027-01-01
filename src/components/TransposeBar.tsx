@@ -16,15 +16,13 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { formatTransposeDelta, getCapoSuggestion } from '../lib/chords';
-import type { SpellingPreference, ViewMode } from '../types';
+import type { ViewMode } from '../types';
 
 interface TransposeBarProps {
   originalKey: string;
   currentKey: string;
   transposeSteps: number;
   onTransposeChange: (nextSteps: number) => void;
-  spelling: SpellingPreference;
-  onSpellingChange: (next: SpellingPreference) => void;
   fontSize: number;
   displayFontSize?: number;
   onFontSizeChange: (next: number) => void;
@@ -55,8 +53,6 @@ export function TransposeBar({
   currentKey,
   transposeSteps,
   onTransposeChange,
-  spelling,
-  onSpellingChange,
   fontSize,
   displayFontSize,
   onFontSizeChange,
@@ -84,15 +80,9 @@ export function TransposeBar({
   const deltaLabel = formatTransposeDelta(transposeSteps);
   const capoHint = getCapoSuggestion(currentKey);
 
-  const cycleSpelling = () => {
-    const order: SpellingPreference[] = ['auto', 'flat', 'sharp'];
-    const next = order[(order.indexOf(spelling) + 1) % order.length];
-    onSpellingChange(next);
-  };
-
   return (
     <div
-      className={`sticky z-30 border-b border-stone-200 bg-white/95 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/95 ${
+      className={`sticky z-30 shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/95 ${
         isFullScreen ? 'top-0 py-1.5' : compact ? 'top-11 py-1.5' : 'top-14 py-2.5'
       }`}
     >
@@ -185,19 +175,6 @@ export function TransposeBar({
               </>
             ))}
         </div>
-
-        {/* Spelling toggle */}
-        <button
-          type="button"
-          onClick={cycleSpelling}
-          title="Toggle accidental spelling (Auto / Flats / Sharps)"
-          className="flex h-9.5 shrink-0 items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 text-xs font-semibold text-stone-700 transition-colors hover:bg-stone-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-700"
-        >
-          <span className="font-mono text-sm">
-            {spelling === 'flat' ? '♭' : spelling === 'sharp' ? '♯' : '♯/♭'}
-          </span>
-          <span className="hidden capitalize lg:inline">{spelling}</span>
-        </button>
 
         {/* Capo suggestion pill */}
         {capoHint && !compact && (

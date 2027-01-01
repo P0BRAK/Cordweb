@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_GEMINI_MODEL,
+  fetchAvailableGeminiModels,
   FREE_TIER_FALLBACK_MODELS,
   parseGeminiSongResponse,
 } from './photoImport';
@@ -102,5 +103,46 @@ describe('parseGeminiSongResponse', () => {
     expect(DEFAULT_GEMINI_MODEL).toBe('auto');
     expect(FREE_TIER_FALLBACK_MODELS).not.toContain('gemini-2.0-flash');
     expect(FREE_TIER_FALLBACK_MODELS.length).toBeGreaterThan(0);
+  });
+});
+
+describe('fetchAvailableGeminiModels', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sends the API key via x-goog-api-key header instead of URL query param', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            name: 'models/gemini-2.5-flash',
+            displayName: 'Gemini 2.5 Flash',
+            supportedGenerationMethods: ['generateContent'],
+          },
+          {
+            name: 'models/gemini-2.0-flash',
+            displayName: 'Deprecated 2.0 Flash',
+            supportedGenerationMethods: ['generateContent'],
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const models = await fetchAvailableGeminiModels('  test-secret-key  ');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+    expect(url).not.toContain('key=');
+    expect(url).not.toContain('test-secret-key');
+    expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe(
+      'test-secret-key'
+    );
+    expect(models).toEqual([
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (gemini-2.5-flash)' },
+    ]);
   });
 });

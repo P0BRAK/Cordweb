@@ -2,11 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { resolveInitialSongKey } from './songKeyPrefs';
 
 describe('resolveInitialSongKey', () => {
-  const baseSong = { defaultTransposeSteps: 2, defaultSpelling: 'flat' as const };
+  const baseSong = { defaultTransposeSteps: 2 };
   const personal = {
     songId: 's1',
     transposeSteps: -3,
-    spelling: 'sharp' as const,
     updatedAt: 1000,
   };
 
@@ -38,7 +37,6 @@ describe('resolveInitialSongKey', () => {
     });
     expect(resolved).toEqual({
       transposeSteps: -3,
-      spelling: 'sharp',
       source: 'personal',
     });
   });
@@ -49,19 +47,17 @@ describe('resolveInitialSongKey', () => {
     });
     expect(resolved).toEqual({
       transposeSteps: 2,
-      spelling: 'flat',
       source: 'global',
     });
   });
 
-  it('falls back to original key (0, auto) when nothing is saved', () => {
+  it('falls back to original key (0) when nothing is saved', () => {
     const resolved = resolveInitialSongKey({
       urlKeyParam: 'not-a-number',
       song: {},
     });
     expect(resolved).toEqual({
       transposeSteps: 0,
-      spelling: 'auto',
       source: 'original',
     });
   });

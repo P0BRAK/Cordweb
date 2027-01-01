@@ -56,6 +56,7 @@ export function PlaylistDetailPage() {
   const [loading, setLoading] = useState(true);
   const [addSongId, setAddSongId] = useState('');
   const [copied, setCopied] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
 
   const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -69,7 +70,10 @@ export function PlaylistDetailPage() {
     if (!id) return;
     let active = true;
     setLoading(true);
-    Promise.all([getPlaylist(id), listSongs()])
+    Promise.all([
+      getPlaylist(id).catch(() => null),
+      listSongs().catch(() => []),
+    ])
       .then(([pl, allSongs]) => {
         if (!active) return;
         setPlaylist(pl);
@@ -92,10 +96,21 @@ export function PlaylistDetailPage() {
   const isOwner = Boolean(user && playlist && user.uid === playlist.ownerId);
   const canView = Boolean(playlist && (playlist.isPublic || isOwner));
 
-  const persist = async (next: Playlist) => {
+  const persist = async (next: Playlist): Promise<boolean> => {
+    const previous = playlistRef.current;
+    setSaveError(null);
     setPlaylist(next);
-    const saved = await savePlaylist(next);
-    setPlaylist(saved);
+    try {
+      const saved = await savePlaylist(next);
+      setPlaylist(saved);
+      return true;
+    } catch {
+      if (previous) {
+        setPlaylist(previous);
+      }
+      setSaveError('Could not save playlist changes. Please try again.');
+      return false;
+    }
   };
 
   const isDragging = dragState !== null;
@@ -191,12 +206,17 @@ export function PlaylistDetailPage() {
   const handleCopyShare = async () => {
     if (!playlist) return;
     if (!playlist.isPublic && isOwner) {
-      await persist({ ...playlist, isPublic: true });
+      const ok = await persist({ ...playlist, isPublic: true });
+      if (!ok) return;
     }
     const url = `${window.location.origin}/playlist/${playlist.id}`;
-    await navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setSaveError('Could not copy share link to clipboard. Please copy the URL from your browser.');
+    }
   };
 
   const handleMove = async (idx: number, dir: -1 | 1) => {
@@ -229,21 +249,28 @@ export function PlaylistDetailPage() {
       return;
     }
     const items = [...playlist.items, { songId: addSongId, transposeSteps: 0 }];
-    await persist({ ...playlist, items });
-    setAddSongId('');
+    const ok = await persist({ ...playlist, items });
+    if (ok) {
+      setAddSongId('');
+    }
   };
 
   const handleDuplicate = async () => {
     if (!playlist || !user) return;
-    const copy = await savePlaylist({
-      name: `${playlist.name} (Copy)`,
-      description: playlist.description,
-      ownerId: user.uid,
-      ownerName: user.displayName,
-      isPublic: false,
-      items: playlist.items.map((item) => ({ ...item })),
-    });
-    navigate(`/playlist/${copy.id}`);
+    setSaveError(null);
+    try {
+      const copy = await savePlaylist({
+        name: `${playlist.name} (Copy)`,
+        description: playlist.description,
+        ownerId: user.uid,
+        ownerName: user.displayName,
+        isPublic: false,
+        items: playlist.items.map((item) => ({ ...item })),
+      });
+      navigate(`/playlist/${copy.id}`);
+    } catch {
+      setSaveError('Could not duplicate playlist. Please try again.');
+    }
   };
 
   if (loading) {
@@ -354,6 +381,22 @@ export function PlaylistDetailPage() {
           </div>
         </div>
       </div>
+
+      {saveError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+        >
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError(null)}
+            className="shrink-0 text-xs font-semibold underline hover:opacity-80"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Song list */}
       {isOwner && playlist.items.length > 1 && (

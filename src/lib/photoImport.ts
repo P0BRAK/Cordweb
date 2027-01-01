@@ -62,9 +62,7 @@ export function setStoredGeminiApiKey(key: string): void {
 }
 
 export function getEffectiveGeminiApiKey(): string {
-  const stored = getStoredGeminiApiKey();
-  if (stored) return stored;
-  return import.meta.env.VITE_GEMINI_API_KEY?.trim() || '';
+  return getStoredGeminiApiKey();
 }
 
 export function getStoredGeminiModel(): string {
@@ -91,7 +89,12 @@ export async function fetchAvailableGeminiModels(
   }
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+    'https://generativelanguage.googleapis.com/v1beta/models',
+    {
+      headers: {
+        'x-goog-api-key': key,
+      },
+    }
   );
 
   if (!response.ok) {
@@ -338,11 +341,14 @@ export async function extractSongFromImage(
     const hasNext = i < candidateModels.length - 1;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       candidate
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    )}:generateContent`;
 
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify({
         contents: [
           {

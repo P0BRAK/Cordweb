@@ -1,5 +1,3 @@
-import type { SpellingPreference } from '../types';
-
 export const SHARP_NOTES = [
   'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B',
 ] as const;
@@ -130,15 +128,6 @@ export function shouldPreferFlats(key: string): boolean {
   return FLAT_KEY_SET.has(canonical);
 }
 
-export function resolvePreferFlats(
-  currentKey: string,
-  spelling: SpellingPreference = 'auto'
-): boolean {
-  if (spelling === 'flat') return true;
-  if (spelling === 'sharp') return false;
-  return shouldPreferFlats(currentKey);
-}
-
 export function transposeNote(
   note: string,
   semitones: number,
@@ -153,8 +142,7 @@ export function transposeNote(
 
 export function transposeKey(
   originalKey: string,
-  semitones: number,
-  spelling: SpellingPreference = 'auto'
+  semitones: number
 ): string {
   const parsed = parseKeyRoot(originalKey);
   if (!parsed) return originalKey;
@@ -162,10 +150,7 @@ export function transposeKey(
   const nextSemitone = normalizeSemitone(parsed.semitone + semitones);
   const suffix = parsed.isMinor ? 'm' : '';
 
-  if (spelling === 'flat') return `${FLAT_NOTES[nextSemitone]}${suffix}`;
-  if (spelling === 'sharp') return `${SHARP_NOTES[nextSemitone]}${suffix}`;
-
-  // Auto mode: prefer conventional enharmonic key spelling
+  // Prefer conventional enharmonic key spelling
   const sharpCandidate = `${SHARP_NOTES[nextSemitone]}${suffix}`;
   const flatCandidate = `${FLAT_NOTES[nextSemitone]}${suffix}`;
 

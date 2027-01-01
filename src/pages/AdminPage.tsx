@@ -27,7 +27,7 @@ import {
   listSongs,
   saveSong,
 } from '../services/dataService';
-import type { Song, SpellingPreference } from '../types';
+import type { Song } from '../types';
 
 const EMPTY_FORM = {
   id: '',
@@ -35,7 +35,6 @@ const EMPTY_FORM = {
   artist: '',
   originalKey: 'G',
   defaultTransposeSteps: undefined as number | undefined,
-  defaultSpelling: undefined as SpellingPreference | undefined,
   content: `[Intro]
 [G]  [C]  [D]  [G]
 
@@ -103,7 +102,6 @@ export function AdminPage() {
       artist: song.artist,
       originalKey: song.originalKey,
       defaultTransposeSteps: song.defaultTransposeSteps,
-      defaultSpelling: song.defaultSpelling,
       content: song.content,
       createdAt: song.createdAt,
     });
@@ -122,7 +120,6 @@ export function AdminPage() {
         artist: form.artist,
         originalKey: form.originalKey,
         defaultTransposeSteps: form.defaultTransposeSteps,
-        defaultSpelling: form.defaultSpelling,
         content: form.content,
         createdAt: form.createdAt,
         createdBy: user?.email,
@@ -166,7 +163,6 @@ export function AdminPage() {
       artist: data.artist,
       originalKey: data.originalKey,
       defaultTransposeSteps: existingSong?.defaultTransposeSteps,
-      defaultSpelling: existingSong?.defaultSpelling,
       content: data.content,
       createdAt: existingSong?.createdAt,
     });

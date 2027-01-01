@@ -57,11 +57,6 @@ describe('transposeChord and transposeKey', () => {
     expect(transposeKey('A', 1)).toBe('Bb');
   });
 
-  it('supports manual sharp/flat spelling override', () => {
-    expect(transposeKey('A', 1, 'sharp')).toBe('A#');
-    expect(transposeKey('A', 1, 'flat')).toBe('Bb');
-  });
-
   it('suggests helpful capo positions for barre keys', () => {
     expect(getCapoSuggestion('G')).toBeNull();
     expect(getCapoSuggestion('F')).toContain('Capo');

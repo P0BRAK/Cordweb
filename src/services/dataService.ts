@@ -11,7 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../lib/firebase';
 import { SEED_PLAYLIST, SEED_SONGS } from '../data/seedSongs';
-import type { Playlist, SavedSongKey, Song, SpellingPreference } from '../types';
+import type { Playlist, SavedSongKey, Song } from '../types';
 
 const SONGS_KEY = 'cordweb_songs_v1';
 const PLAYLISTS_KEY = 'cordweb_playlists_v1';
@@ -110,9 +110,6 @@ export async function saveSong(
     ...(input.defaultTransposeSteps !== undefined
       ? { defaultTransposeSteps: input.defaultTransposeSteps }
       : {}),
-    ...(input.defaultSpelling !== undefined
-      ? { defaultSpelling: input.defaultSpelling }
-      : {}),
     content: input.content,
     createdAt: input.createdAt ?? now,
     updatedAt: now,
@@ -145,17 +142,15 @@ export async function deleteSong(id: string): Promise<void> {
 }
 
 /**
- * Updates a song's global default transposed key & spelling (Admin-only via Firestore rules).
+ * Updates a song's global default transposed key (Admin-only via Firestore rules).
  */
 export async function updateSongGlobalDefaultKey(
   song: Song,
-  transposeSteps: number,
-  spelling: SpellingPreference
+  transposeSteps: number
 ): Promise<Song> {
   return saveSong({
     ...song,
     defaultTransposeSteps: transposeSteps,
-    defaultSpelling: spelling,
   });
 }
 
@@ -198,7 +193,6 @@ export async function listUserSavedSongKeys(
         merged[d.id] = {
           songId: d.id,
           transposeSteps: data.transposeSteps ?? 0,
-          spelling: data.spelling ?? 'auto',
           updatedAt: data.updatedAt ?? Date.now(),
         };
       });
@@ -227,7 +221,6 @@ export async function getUserSavedSongKey(
       const entry: SavedSongKey = {
         songId,
         transposeSteps: data.transposeSteps ?? 0,
-        spelling: data.spelling ?? 'auto',
         updatedAt: data.updatedAt ?? Date.now(),
       };
       const map = readLocalSongKeys(userId);
@@ -245,13 +238,11 @@ export async function getUserSavedSongKey(
 export async function saveUserSongKey(
   songId: string,
   transposeSteps: number,
-  spelling: SpellingPreference,
   userId?: string
 ): Promise<SavedSongKey> {
   const entry: SavedSongKey = {
     songId,
     transposeSteps,
-    spelling,
     updatedAt: Date.now(),
   };
 

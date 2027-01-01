@@ -6,7 +6,6 @@ export type SectionKind =
   | 'outro'
   | 'other';
 
-export type SpellingPreference = 'auto' | 'sharp' | 'flat';
 export type ViewMode = 'auto' | 'portrait' | 'sections';
 
 export interface Song {
@@ -15,7 +14,6 @@ export interface Song {
   artist: string;
   originalKey: string;
   defaultTransposeSteps?: number;
-  defaultSpelling?: SpellingPreference;
   content: string;
   createdAt: number;
   updatedAt: number;
@@ -25,7 +23,6 @@ export interface Song {
 export interface SavedSongKey {
   songId: string;
   transposeSteps: number;
-  spelling: SpellingPreference;
   updatedAt: number;
 }
 

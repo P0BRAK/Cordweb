@@ -16,8 +16,16 @@ import { TransposeBar } from '../components/TransposeBar';
 import { useAuth } from '../context/AuthContext';
 import { useOrientation } from '../hooks/useOrientation';
 import { parseChordPro } from '../lib/chordpro';
-import { resolvePreferFlats, transposeKey } from '../lib/chords';
-import { computeMaxFitColumns, pickBestFitLayout, roundFontSize } from '../lib/fitLayout';
+import { shouldPreferFlats, transposeKey } from '../lib/chords';
+import {
+  computeMaxFitColumns,
+  computeScaleFactor,
+  estimateSectionWeight,
+  partitionSectionsIntoColumns,
+  pickBestFitLayout,
+  roundFontSize,
+  type FitCandidate,
+} from '../lib/fitLayout';
 import { resolveInitialSongKey } from '../lib/songKeyPrefs';
 import {
   clearUserSongKey,
@@ -27,7 +35,7 @@ import {
   saveUserSongKey,
   updateSongGlobalDefaultKey,
 } from '../services/dataService';
-import type { Playlist, SavedSongKey, Song, SpellingPreference, ViewMode } from '../types';
+import type { Playlist, SavedSongKey, Song, ViewMode } from '../types';
 
 export function SongPage() {
   const { id } = useParams<{ id: string }>();
@@ -46,7 +54,6 @@ export function SongPage() {
   const [savingKey, setSavingKey] = useState(false);
   const [loading, setLoading] = useState(true);
   const [transposeSteps, setTransposeSteps] = useState(0);
-  const [spelling, setSpelling] = useState<SpellingPreference>('auto');
   const [viewMode, setViewMode] = useState<ViewMode>('auto');
   const [fontSize, setFontSize] = useState(16);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -55,15 +62,21 @@ export function SongPage() {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [controlsHidden, setControlsHidden] = useState(false);
   const [fitToPage, setFitToPage] = useState(true);
-  const [fitResult, setFitResult] = useState<{ fontSize: number; columns: number; overflow: boolean }>({
+  const [fitResult, setFitResult] = useState<{
+    fontSize: number;
+    columns: number;
+    scale: number;
+    naturalWidth?: number;
+  }>({
     fontSize: 14,
     columns: 2,
-    overflow: false,
+    scale: 1,
   });
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
+  const [fontsVersion, setFontsVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const scrollAccumulatorRef = useRef(0);
@@ -177,6 +190,7 @@ export function SongPage() {
   useEffect(() => {
     return () => {
       document.documentElement.classList.remove('song-fullscreen');
+      document.documentElement.classList.remove('song-fullscreen-fit');
       if (wakeLockRef.current) {
         void wakeLockRef.current.release().catch(() => {});
         wakeLockRef.current = null;
@@ -195,8 +209,8 @@ export function SongPage() {
 
     Promise.all([
       getSong(id),
-      playlistId ? getPlaylist(playlistId) : Promise.resolve(null),
-      getUserSavedSongKey(id, user?.uid),
+      playlistId ? getPlaylist(playlistId).catch(() => null) : Promise.resolve(null),
+      getUserSavedSongKey(id, user?.uid).catch(() => null),
     ])
       .then(([songData, playlistData, personalKey]) => {
         if (!active) return;
@@ -212,7 +226,12 @@ export function SongPage() {
           song: songData,
         });
         setTransposeSteps(resolved.transposeSteps);
-        setSpelling(resolved.spelling);
+      })
+      .catch(() => {
+        if (active) {
+          setSong(null);
+          setPlaylist(null);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -268,17 +287,38 @@ export function SongPage() {
     return viewMode;
   }, [viewMode, isLandscape]);
 
-  const currentKey = song ? transposeKey(song.originalKey, transposeSteps, spelling) : '';
-  const preferFlats = resolvePreferFlats(currentKey, spelling);
+  const currentKey = song ? transposeKey(song.originalKey, transposeSteps) : '';
+  const preferFlats = shouldPreferFlats(currentKey);
 
-  const sectionCount = useMemo(() => {
-    if (!song) return 0;
-    return parseChordPro(song.content, transposeSteps, preferFlats).length;
+  const parsedSections = useMemo(() => {
+    if (!song) return [];
+    return parseChordPro(song.content, transposeSteps, preferFlats);
   }, [song, transposeSteps, preferFlats]);
+
+  const sectionWeights = useMemo(
+    () => parsedSections.map((section) => estimateSectionWeight(section)),
+    [parsedSections]
+  );
+
+  const sectionCount = parsedSections.length;
 
   const isFitActive = isFullScreen && fitToPage;
 
-  // Track available full-screen stage size (automatically updates on resize, rotation, or hiding toolbar)
+  // Lock <html>/<body> to 100dvh (100vh fallback) with zero scrollbars during active Fit mode
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isFitActive) {
+      root.classList.add('song-fullscreen-fit');
+      window.scrollTo(0, 0);
+    } else {
+      root.classList.remove('song-fullscreen-fit');
+    }
+    return () => {
+      root.classList.remove('song-fullscreen-fit');
+    };
+  }, [isFitActive]);
+
+  // Track available full-screen stage size (updates on resize, iPad rotation, Split View, fonts, or toolbar toggle)
   useEffect(() => {
     if (!isFitActive) return;
     const el = stageRef.current;
@@ -293,80 +333,196 @@ export function SongPage() {
       );
     };
 
+    const handleFontsLoaded = () => {
+      updateSize();
+      setFontsVersion((v) => v + 1);
+    };
+
     updateSize();
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [isFitActive, controlsHidden, song?.id]);
+    window.addEventListener('resize', updateSize);
+    window.visualViewport?.addEventListener('resize', updateSize);
+    document.fonts?.addEventListener?.('loadingdone', handleFontsLoaded);
 
-  // Synchronously calculate the largest readable font size & best column count to fit everything on 1 page
+    let cancelled = false;
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) handleFontsLoaded();
+    });
+
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      window.removeEventListener('resize', updateSize);
+      window.visualViewport?.removeEventListener('resize', updateSize);
+      document.fonts?.removeEventListener?.('loadingdone', handleFontsLoaded);
+    };
+  }, [isFitActive, controlsHidden, song?.id, loading]);
+
+  // Synchronously calculate the largest readable font size, balanced grid columns & proportional scale
+  // inside a detached measurement clone so React-owned DOM nodes are never mutated directly.
   useLayoutEffect(() => {
     if (!isFitActive || !song || stageSize.width <= 0 || stageSize.height <= 0) return;
-    const el = sheetRef.current;
-    if (!el) return;
+    const stageEl = stageRef.current;
+    const sheetEl = sheetRef.current;
+    if (!stageEl || !sheetEl) return;
+
+    const cardEls = Array.from(
+      sheetEl.querySelectorAll<HTMLElement>('.section-card-break')
+    );
+    if (cardEls.length === 0) return;
+
+    cardEls.sort(
+      (a, b) =>
+        Number(a.getAttribute('data-section-index') ?? '0') -
+        Number(b.getAttribute('data-section-index') ?? '0')
+    );
 
     const stageW = stageSize.width;
     const stageH = stageSize.height;
-
-    const prevFontSize = el.style.fontSize;
-
-    const measureFits = (size: number, cols: number): boolean => {
-      el.style.fontSize = `${size}px`;
-      el.style.columnCount = String(cols);
-      // Small 2px tolerance prevents sub-pixel rounding from flickering overflow
-      return el.scrollHeight <= stageH + 1 && el.scrollWidth <= stageW + 2;
-    };
-
-    const minSize = 7;
+    const minSize = 9;
     const maxSize = 24;
-    const maxCols = computeMaxFitColumns(stageW, sectionCount);
+    const maxCols = computeMaxFitColumns(stageW, cardEls.length);
 
-    const candidates: Array<{ columns: number; fontSize: number; fits: boolean }> = [];
+    const tempContainer = document.createElement('div');
+    tempContainer.style.position = 'absolute';
+    tempContainer.style.left = '0';
+    tempContainer.style.top = '0';
+    tempContainer.style.width = `${stageW}px`;
+    tempContainer.style.visibility = 'hidden';
+    tempContainer.style.pointerEvents = 'none';
+    tempContainer.style.zIndex = '-1';
+    tempContainer.setAttribute('aria-hidden', 'true');
 
-    for (let cols = 1; cols <= maxCols; cols++) {
-      // Quick check: if minimum font size doesn't fit, record non-fitting candidate
-      if (!measureFits(minSize, cols)) {
-        candidates.push({ columns: cols, fontSize: minSize, fits: false });
-        continue;
-      }
+    const clonedCards = cardEls.map((card) => card.cloneNode(true) as HTMLElement);
+    const weights =
+      sectionWeights.length === clonedCards.length
+        ? sectionWeights
+        : clonedCards.map(() => 1);
 
-      // Binary search largest fitting font size in [minSize, maxSize]
-      let lo = minSize;
-      let hi = maxSize;
-      let best = minSize;
-      for (let step = 0; step < 9; step++) {
-        const mid = (lo + hi) / 2;
-        if (measureFits(mid, cols)) {
-          best = mid;
-          lo = mid;
-        } else {
-          hi = mid;
+    stageEl.appendChild(tempContainer);
+
+    try {
+      const measureLayout = (
+        cols: number,
+        size: number,
+        containerWidth = stageW
+      ) => {
+        tempContainer.style.width = `${containerWidth}px`;
+        tempContainer.innerHTML = '';
+
+        const grid = document.createElement('div');
+        grid.className = 'fit-grid';
+        grid.style.fontSize = `${size}px`;
+
+        const buckets = partitionSectionsIntoColumns(clonedCards, weights, cols);
+        grid.style.gridTemplateColumns = `repeat(${buckets.length}, minmax(0, 1fr))`;
+
+        const colEls: HTMLDivElement[] = [];
+        for (const bucket of buckets) {
+          const colEl = document.createElement('div');
+          colEl.className = 'fit-column';
+          for (const card of bucket) {
+            colEl.appendChild(card);
+          }
+          grid.appendChild(colEl);
+          colEls.push(colEl);
         }
+
+        tempContainer.appendChild(grid);
+
+        const gridHeight = grid.scrollHeight;
+        const gridWidth = grid.scrollWidth;
+        let anyOverflowX = false;
+        let maxOverflowRatio = 1;
+
+        for (const colEl of colEls) {
+          if (colEl.scrollWidth > colEl.clientWidth + 1) {
+            anyOverflowX = true;
+            if (colEl.clientWidth > 0) {
+              maxOverflowRatio = Math.max(maxOverflowRatio, colEl.scrollWidth / colEl.clientWidth);
+            }
+          }
+          for (const child of Array.from(colEl.children) as HTMLElement[]) {
+            if (child.scrollWidth > child.clientWidth + 1) {
+              anyOverflowX = true;
+              if (child.clientWidth > 0) {
+                maxOverflowRatio = Math.max(maxOverflowRatio, child.scrollWidth / child.clientWidth);
+              }
+            }
+          }
+        }
+
+        const safeStageH = Math.max(1, stageH - 2);
+        const fits =
+          gridHeight <= safeStageH && gridWidth <= containerWidth + 1 && !anyOverflowX;
+        const requiredNaturalWidth = anyOverflowX
+          ? Math.ceil(Math.max(gridWidth, containerWidth * maxOverflowRatio))
+          : Math.max(containerWidth, Math.ceil(gridWidth));
+
+        return { fits, gridHeight, gridWidth, requiredNaturalWidth, safeStageH };
+      };
+
+      const candidates: FitCandidate[] = [];
+
+      for (let cols = 1; cols <= maxCols; cols++) {
+        const floorCheck = measureLayout(cols, minSize, stageW);
+        if (!floorCheck.fits) {
+          const natW = floorCheck.requiredNaturalWidth;
+          let natH = floorCheck.gridHeight;
+          if (natW > stageW + 1) {
+            const expanded = measureLayout(cols, minSize, natW);
+            natH = expanded.gridHeight;
+          }
+          const scale = computeScaleFactor(natW, natH, stageW, floorCheck.safeStageH);
+          candidates.push({
+            columns: cols,
+            fontSize: minSize,
+            scale,
+            fits: false,
+            naturalWidth: natW > stageW + 1 ? natW : undefined,
+          });
+          continue;
+        }
+
+        let lo = minSize;
+        let hi = maxSize;
+        let best = minSize;
+        for (let step = 0; step < 9; step++) {
+          const mid = (lo + hi) / 2;
+          if (measureLayout(cols, mid, stageW).fits) {
+            best = mid;
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+        candidates.push({
+          columns: cols,
+          fontSize: roundFontSize(best),
+          scale: 1,
+          fits: true,
+        });
       }
-      candidates.push({ columns: cols, fontSize: roundFontSize(best), fits: true });
-    }
 
-    const winner = pickBestFitLayout(candidates);
-    const nextResult = {
-      fontSize: winner.fontSize,
-      columns: winner.columns,
-      overflow: !winner.fits,
-    };
+      const winner = pickBestFitLayout(candidates);
+      const nextResult = {
+        fontSize: winner.fontSize,
+        columns: winner.columns,
+        scale: winner.scale,
+        naturalWidth: winner.naturalWidth,
+      };
 
-    // Apply winning styles immediately to avoid any visual flicker
-    el.style.fontSize = `${nextResult.fontSize}px`;
-    el.style.columnCount = String(nextResult.columns);
-
-    setFitResult((prev) =>
-      prev.fontSize === nextResult.fontSize &&
-      prev.columns === nextResult.columns &&
-      prev.overflow === nextResult.overflow
-        ? prev
-        : nextResult
-    );
-
-    if (!el.style.fontSize) {
-      el.style.fontSize = prevFontSize;
+      setFitResult((prev) =>
+        prev.fontSize === nextResult.fontSize &&
+        prev.columns === nextResult.columns &&
+        prev.scale === nextResult.scale &&
+        prev.naturalWidth === nextResult.naturalWidth
+          ? prev
+          : nextResult
+      );
+    } finally {
+      tempContainer.remove();
     }
   }, [
     isFitActive,
@@ -377,6 +533,8 @@ export function SongPage() {
     transposeSteps,
     preferFlats,
     sectionCount,
+    sectionWeights,
+    fontsVersion,
   ]);
 
   const handleFontSizeChange = (next: number) => {
@@ -432,15 +590,13 @@ export function SongPage() {
   }
 
   const activeDefaultSteps = savedPersonalKey?.transposeSteps ?? song?.defaultTransposeSteps ?? 0;
-  const activeDefaultSpelling = savedPersonalKey?.spelling ?? song?.defaultSpelling ?? 'auto';
-  const isKeySaved =
-    transposeSteps === activeDefaultSteps && spelling === activeDefaultSpelling;
+  const isKeySaved = transposeSteps === activeDefaultSteps;
 
   const handleSavePersonalKey = async () => {
     if (!song) return;
     setSavingKey(true);
     try {
-      const saved = await saveUserSongKey(song.id, transposeSteps, spelling, user?.uid);
+      const saved = await saveUserSongKey(song.id, transposeSteps, user?.uid);
       setSavedPersonalKey(saved);
       setToast(
         transposeSteps === 0
@@ -458,7 +614,7 @@ export function SongPage() {
     if (!song || !user || !isAdmin) return;
     setSavingKey(true);
     try {
-      const updated = await updateSongGlobalDefaultKey(song, transposeSteps, spelling);
+      const updated = await updateSongGlobalDefaultKey(song, transposeSteps);
       setSong(updated);
       // Clear personal override so global default takes effect cleanly for the admin too
       if (savedPersonalKey) {
@@ -475,47 +631,47 @@ export function SongPage() {
 
   const compactHeader = isFullScreen || isCompactLandscape;
 
+  const inlineHiddenControls = isFullScreen && controlsHidden ? (
+    <div className="ml-auto flex shrink-0 items-center gap-1 rounded-full border border-stone-200/90 bg-white/95 p-0.5 shadow-xs dark:border-zinc-700/90 dark:bg-zinc-900/95">
+      <button
+        type="button"
+        onClick={() => setControlsHidden(false)}
+        aria-label="Show controls"
+        title="Show controls"
+        className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+      >
+        <SlidersHorizontal className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Controls</span>
+      </button>
+      <button
+        type="button"
+        onClick={toggleFullScreen}
+        aria-label="Exit full screen"
+        title="Exit full screen"
+        className="inline-flex h-7 items-center gap-1 rounded-full bg-teal-700 px-2 text-xs font-semibold text-white hover:bg-teal-800"
+      >
+        <Minimize2 className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Exit</span>
+      </button>
+    </div>
+  ) : null;
+
   return (
     <div
       className={
         isFitActive
-          ? 'flex h-dvh flex-col overflow-hidden'
+          ? 'fullscreen-viewport bg-stone-50 dark:bg-zinc-950'
           : isFullScreen
           ? 'min-h-dvh pb-16'
           : 'min-h-screen pb-20'
       }
     >
-      {isFullScreen && controlsHidden ? (
-        <div className="fixed right-3 top-2 z-40 flex items-center gap-1 rounded-full border border-stone-200/90 bg-white/90 p-1 shadow-md backdrop-blur-md dark:border-zinc-700/90 dark:bg-zinc-900/90">
-          <button
-            type="button"
-            onClick={() => setControlsHidden(false)}
-            aria-label="Show controls"
-            title="Show controls"
-            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Controls</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleFullScreen}
-            aria-label="Exit full screen"
-            title="Exit full screen"
-            className="inline-flex h-8 items-center gap-1 rounded-full bg-teal-700 px-2.5 text-xs font-semibold text-white hover:bg-teal-800"
-          >
-            <Minimize2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Exit</span>
-          </button>
-        </div>
-      ) : (
+      {!(isFullScreen && controlsHidden) && (
         <TransposeBar
           originalKey={song.originalKey}
           currentKey={currentKey}
           transposeSteps={transposeSteps}
           onTransposeChange={setTransposeSteps}
-          spelling={spelling}
-          onSpellingChange={setSpelling}
           fontSize={fontSize}
           displayFontSize={isFitActive ? fitResult.fontSize : fontSize}
           onFontSizeChange={handleFontSizeChange}
@@ -547,19 +703,32 @@ export function SongPage() {
       )}
 
       <main
-        className={`safe-x mx-auto sm:px-6 lg:px-8 ${
+        className={`safe-x mx-auto min-w-0 sm:px-6 lg:px-8 ${
           effectiveLayout === 'portrait' && !isFullScreen ? 'max-w-7xl' : 'w-full'
         } ${
           isFitActive
-            ? 'flex min-h-0 flex-1 flex-col py-2'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
             : compactHeader
             ? 'py-3'
             : 'py-6'
         }`}
+        style={
+          isFitActive
+            ? {
+                paddingTop: 'var(--fit-header-gap)',
+                paddingBottom: 'max(var(--fit-header-gap), env(safe-area-inset-bottom))',
+              }
+            : undefined
+        }
       >
         {/* Playlist Setlist Navigation Bar */}
         {playlist && playlistNav && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-200/80 bg-teal-50/70 px-3 py-2 text-xs dark:border-teal-900/70 dark:bg-teal-950/35">
+          <div
+            className={`flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-200/80 bg-teal-50/70 px-3 text-xs dark:border-teal-900/70 dark:bg-teal-950/35 ${
+              isFitActive ? 'py-1' : 'mb-4 py-2'
+            }`}
+            style={isFitActive ? { marginBottom: 'var(--fit-header-gap)' } : undefined}
+          >
             <Link
               to={`/playlist/${playlist.id}`}
               className="flex min-w-0 items-center gap-1.5 font-semibold text-teal-900 hover:underline dark:text-teal-200"
@@ -600,11 +769,13 @@ export function SongPage() {
         {/* Song header */}
         {isFitActive ? (
           <div
-            className={`mb-2 flex shrink-0 items-center gap-2.5 ${
-              controlsHidden ? 'pr-24 sm:pr-40' : ''
-            }`}
+            className="flex min-w-0 shrink-0 items-center gap-2"
+            style={{ marginBottom: 'var(--fit-header-gap)' }}
           >
-            <h1 className="truncate text-base font-extrabold tracking-tight text-stone-900 dark:text-zinc-50 sm:text-lg">
+            <h1
+              className="truncate font-extrabold leading-tight tracking-tight text-stone-900 dark:text-zinc-50"
+              style={{ fontSize: 'var(--fit-title-size)' }}
+            >
               {song.title}
             </h1>
             <span className="hidden truncate text-xs font-medium text-stone-500 dark:text-zinc-400 sm:inline">
@@ -613,14 +784,15 @@ export function SongPage() {
             <span className="shrink-0 rounded-md bg-teal-50 px-1.5 py-0.5 font-mono text-xs font-bold text-teal-800 ring-1 ring-teal-200/80 dark:bg-teal-950/70 dark:text-teal-300 dark:ring-teal-800/80">
               {currentKey}
             </span>
+            {inlineHiddenControls}
           </div>
         ) : (
           <div
-            className={`flex flex-wrap items-end justify-between gap-3 ${
+            className={`flex flex-wrap items-center justify-between gap-3 ${
               compactHeader ? 'mb-3' : 'mb-6'
-            } ${isFullScreen && controlsHidden ? 'pr-24 sm:pr-40' : ''}`}
+            }`}
           >
-            <div>
+            <div className="min-w-0">
               {!compactHeader && (
                 <Link
                   to="/"
@@ -648,6 +820,8 @@ export function SongPage() {
               </div>
             </div>
 
+            {inlineHiddenControls}
+
             {isAdmin && !isFullScreen && (
               <Link
                 to={`/admin?edit=${song.id}`}
@@ -664,9 +838,7 @@ export function SongPage() {
         {isFitActive ? (
           <div
             ref={stageRef}
-            className={`min-h-0 flex-1 pb-1 ${
-              fitResult.overflow ? 'overflow-y-auto' : 'overflow-hidden'
-            }`}
+            className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
           >
             <ChordSheet
               sheetRef={sheetRef}
@@ -677,6 +849,8 @@ export function SongPage() {
               fontSize={fitResult.fontSize}
               compactFit
               forcedColumns={fitResult.columns}
+              scale={fitResult.scale}
+              naturalWidth={fitResult.naturalWidth}
             />
           </div>
         ) : (

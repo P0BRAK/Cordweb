@@ -1,7 +1,13 @@
-import { useMemo, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import {
   parseChordPro,
 } from '../lib/chordpro';
+import {
+  computeResponsiveSectionColumns,
+  estimateSectionWeight,
+  partitionSectionsIntoColumns,
+  segmentLyricWords,
+} from '../lib/fitLayout';
 import type {
   ChordSegment,
   ParsedLine,
@@ -17,6 +23,8 @@ interface ChordSheetProps {
   fontSize?: number;
   compactFit?: boolean;
   forcedColumns?: number;
+  scale?: number;
+  naturalWidth?: number;
   sheetRef?: Ref<HTMLDivElement>;
 }
 
@@ -46,53 +54,6 @@ const SECTION_STYLES: Record<SectionKind, { card: string; badge: string }> = {
     badge: 'bg-stone-200 text-stone-800 dark:bg-zinc-800 dark:text-zinc-200',
   },
 };
-
-/**
- * Groups consecutive segments into atomic word units split only on whitespace,
- * so mid-word chords stay locked together inside .chord-word-group while preserving
- * exact leading and consecutive spaces.
- */
-function groupSegmentsIntoWords(segments: ChordSegment[]): ChordSegment[][] {
-  const groups: ChordSegment[][] = [];
-  let current: ChordSegment[] = [];
-
-  const flush = () => {
-    if (current.length > 0) {
-      groups.push(current);
-      current = [];
-    }
-  };
-
-  for (const seg of segments) {
-    if (!seg.lyric) {
-      current.push(seg);
-      continue;
-    }
-
-    // Split preserving exact whitespace chunks (e.g. "   " stays intact)
-    const parts = seg.lyric.split(/(\s+)/).filter((p) => p.length > 0);
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const chord = i === 0 ? seg.chord : undefined;
-      const isSpace = /^\s+$/.test(part);
-
-      if (isSpace) {
-        if (chord) {
-          // A chord sitting directly over a space stays glued to the space before wrapping
-          current.push({ chord, lyric: part });
-        } else {
-          flush();
-          groups.push([{ lyric: part }]);
-        }
-      } else {
-        current.push({ chord, lyric: part });
-      }
-    }
-  }
-
-  flush();
-  return groups;
-}
 
 function SegmentLine({
   segments,
@@ -129,7 +90,7 @@ function SegmentLine({
     );
   }
 
-  const wordGroups = groupSegmentsIntoWords(segments);
+  const wordGroups = segmentLyricWords(segments);
 
   return (
     <div className="chord-line">
@@ -155,29 +116,43 @@ function SectionBlock({
   section,
   mode,
   compactFit = false,
+  sectionIndex,
 }: {
   section: ParsedSection;
-  mode: 'portrait' | 'sections';
+  mode: 'portrait' | 'sections' | 'grid';
   compactFit?: boolean;
+  sectionIndex?: number;
 }) {
   const style = SECTION_STYLES[section.kind];
 
   return (
     <section
-      className={`section-card-break rounded-2xl border shadow-xs transition-colors ${style.card} ${
-        compactFit ? 'rounded-xl p-2.5' : 'p-4'
+      data-section-index={compactFit && sectionIndex !== undefined ? sectionIndex : undefined}
+      className={`section-card-break min-w-0 rounded-2xl border shadow-xs transition-colors ${style.card} ${
+        compactFit ? 'rounded-xl' : 'p-4'
       } ${
-        mode === 'sections'
+        mode === 'grid'
+          ? 'w-full'
+          : mode === 'sections'
           ? compactFit
-            ? 'mb-2.5 inline-block w-full align-top'
+            ? 'inline-block w-full align-top'
             : 'mb-4 inline-block w-full align-top'
           : ''
       }`}
+      style={
+        compactFit
+          ? {
+              padding: 'var(--fit-card-pad)',
+              ...(mode === 'sections' ? { marginBottom: 'var(--fit-card-gap)' } : {}),
+            }
+          : undefined
+      }
     >
       <div
         className={`flex items-center justify-between gap-2 ${
-          compactFit ? 'mb-1' : 'mb-2.5'
+          compactFit ? '' : 'mb-2.5'
         }`}
+        style={compactFit ? { marginBottom: 'var(--fit-line-gap)' } : undefined}
       >
         <span
           className={`inline-flex items-center rounded-md font-bold uppercase tracking-wider ${style.badge} ${
@@ -187,10 +162,13 @@ function SectionBlock({
           {section.title}
         </span>
       </div>
-      <div className={compactFit ? 'space-y-1' : 'space-y-2.5'}>
+      <div
+        className={compactFit ? 'flex flex-col' : 'space-y-2.5'}
+        style={compactFit ? { gap: 'var(--fit-line-gap)' } : undefined}
+      >
         {section.lines.map((line: ParsedLine, idx) =>
           line.isEmpty ? (
-            <div key={idx} className={compactFit ? 'h-1.5' : 'h-2.5'} />
+            <div key={idx} className={compactFit ? 'h-1' : 'h-2.5'} />
           ) : (
             <SegmentLine
               key={idx}
@@ -212,12 +190,50 @@ export function ChordSheet({
   fontSize = 16,
   compactFit = false,
   forcedColumns,
+  scale = 1,
+  naturalWidth,
   sheetRef,
 }: ChordSheetProps) {
   const sections = useMemo(
     () => parseChordPro(content, transposeSteps, preferFlats),
     [content, transposeSteps, preferFlats]
   );
+
+  const [containerWidth, setContainerWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
+  const sectionsContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (compactFit || layout !== 'sections' || forcedColumns !== undefined) return;
+    const el = sectionsContainerRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const next = Math.floor(el.getBoundingClientRect().width);
+      if (next > 0) {
+        setContainerWidth((prev) => (prev === next ? prev : next));
+      }
+    };
+
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    window.addEventListener('resize', updateWidth);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateWidth);
+    };
+  }, [compactFit, layout, forcedColumns, sections.length]);
+
+  const setMergedRef = (node: HTMLDivElement | null) => {
+    sectionsContainerRef.current = node;
+    if (typeof sheetRef === 'function') {
+      sheetRef(node);
+    } else if (sheetRef && typeof sheetRef === 'object' && 'current' in sheetRef) {
+      (sheetRef as { current: HTMLDivElement | null }).current = node;
+    }
+  };
 
   if (sections.length === 0) {
     return (
@@ -230,26 +246,83 @@ export function ChordSheet({
     );
   }
 
-  if (layout === 'sections' || forcedColumns !== undefined) {
+  if (compactFit && forcedColumns !== undefined) {
+    const indexedSections = sections.map((section, originalIndex) => ({
+      section,
+      originalIndex,
+    }));
+    const weights = sections.map((section) => estimateSectionWeight(section));
+    const columns = partitionSectionsIntoColumns(indexedSections, weights, forcedColumns);
+
+    const scaleStyle =
+      scale < 1
+        ? naturalWidth
+          ? {
+              width: `${naturalWidth}px`,
+              transform: `scale(${scale})`,
+              transformOrigin: 'top left' as const,
+            }
+          : {
+              transform: `scale(${scale})`,
+              transformOrigin: 'top center' as const,
+            }
+        : {};
+
     return (
       <div
         ref={sheetRef}
         data-fit-sheet="true"
-        className={forcedColumns !== undefined ? 'w-full' : 'sections-columns'}
+        className="fit-grid"
         style={{
           fontSize: `${fontSize}px`,
-          ...(forcedColumns !== undefined
-            ? { columnCount: forcedColumns, columnGap: '0.75rem' }
-            : {}),
+          gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
+          ...scaleStyle,
         }}
       >
-        {sections.map((section) => (
-          <SectionBlock
-            key={section.id}
-            section={section}
-            mode="sections"
-            compactFit={compactFit}
-          />
+        {columns.map((colSections, colIdx) => (
+          <div key={colIdx} data-fit-col="true" className="fit-column">
+            {colSections.map(({ section, originalIndex }) => (
+              <SectionBlock
+                key={section.id}
+                section={section}
+                sectionIndex={originalIndex}
+                mode="grid"
+                compactFit
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (layout === 'sections' || forcedColumns !== undefined) {
+    const targetCols =
+      forcedColumns ?? computeResponsiveSectionColumns(containerWidth, sections.length);
+    const weights = sections.map((section) => estimateSectionWeight(section));
+    const columns = partitionSectionsIntoColumns(sections, weights, targetCols);
+
+    return (
+      <div
+        ref={setMergedRef}
+        data-fit-sheet="true"
+        className="sections-grid"
+        style={{
+          fontSize: `${fontSize}px`,
+          gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
+        }}
+      >
+        {columns.map((colSections, colIdx) => (
+          <div key={colIdx} className="sections-column">
+            {colSections.map((section) => (
+              <SectionBlock
+                key={section.id}
+                section={section}
+                mode="grid"
+                compactFit={compactFit}
+              />
+            ))}
+          </div>
         ))}
       </div>
     );

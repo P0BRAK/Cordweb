@@ -12,6 +12,22 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()));
     }
 
+    function isValidPlaylistData(data) {
+      return data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.description is string
+        && data.description.size() <= 500
+        && data.ownerId is string
+        && data.ownerName is string
+        && data.ownerName.size() <= 120
+        && data.isPublic is bool
+        && data.items is list
+        && data.items.size() <= 200
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
     // Admin registry: managed directly in Firebase Console.
     // Signed-in users can check only their own email doc; nobody can list or write from client.
     match /admins/{email} {
@@ -32,8 +48,13 @@ service cloud.firestore {
       allow read: if resource.data.isPublic == true
         || (isSignedIn() && resource.data.ownerId == request.auth.uid);
       allow create: if isSignedIn()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidPlaylistData(request.resource.data);
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && isValidPlaylistData(request.resource.data);
+      allow delete: if isSignedIn()
         && resource.data.ownerId == request.auth.uid;
     }
 

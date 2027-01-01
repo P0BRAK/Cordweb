@@ -151,13 +151,7 @@ export function HomePage() {
               const personal = savedKeys[song.id];
               const effectiveSteps =
                 personal?.transposeSteps ?? song.defaultTransposeSteps ?? 0;
-              const effectiveSpelling =
-                personal?.spelling ?? song.defaultSpelling ?? 'auto';
-              const displayKey = transposeKey(
-                song.originalKey,
-                effectiveSteps,
-                effectiveSpelling
-              );
+              const displayKey = transposeKey(song.originalKey, effectiveSteps);
               const isCustomKey = effectiveSteps !== 0;
 
               return (
