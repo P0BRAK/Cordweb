@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  PlusCircle,
   ShieldCheck,
   Sun,
   WifiOff,
@@ -28,15 +29,19 @@ export function Navbar() {
   const isSongView = location.pathname.startsWith('/song/');
   const compact = isSongView && isCompactLandscape;
   const isAdmin = !loading && Boolean(user?.isAdmin);
+  const isSignedIn = !loading && Boolean(user);
 
   const navLinks = [
     { to: '/', label: 'Songs', icon: Guitar },
     { to: '/playlists', label: 'Playlists', icon: ListMusic },
+    ...(isSignedIn ? [{ to: '/add-song', label: 'Add Song', icon: PlusCircle }] : []),
     ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
   ];
 
   const isActive = (to: string) =>
-    to === '/' ? location.pathname === '/' : location.pathname.startsWith(to);
+    to === '/'
+      ? location.pathname === '/'
+      : location.pathname.startsWith(to);
 
   return (
     <header

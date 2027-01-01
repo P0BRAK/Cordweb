@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('./firebase', () => ({
+  isFirebaseConfigured: true,
+  db: null,
+  auth: {
+    currentUser: {
+      getIdToken: vi.fn().mockResolvedValue('mock-id-token'),
+    },
+  },
+}));
+
 import {
+  checkAdminAiModels,
   DEFAULT_GEMINI_MODEL,
-  fetchAvailableGeminiModels,
   FREE_TIER_FALLBACK_MODELS,
   parseGeminiSongResponse,
 } from './photoImport';
@@ -106,43 +117,50 @@ describe('parseGeminiSongResponse', () => {
   });
 });
 
-describe('fetchAvailableGeminiModels', () => {
+describe('checkAdminAiModels', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
-  it('sends the API key via x-goog-api-key header instead of URL query param', async () => {
+  it('calls the backend Worker /api/admin/ai-models endpoint with Bearer auth', async () => {
+    vi.stubEnv('VITE_AI_API_URL', 'https://cordweb-ai-proxy.example.workers.dev/');
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
+      headers: { get: () => 'application/json' },
       json: async () => ({
         models: [
-          {
-            name: 'models/gemini-2.5-flash',
-            displayName: 'Gemini 2.5 Flash',
-            supportedGenerationMethods: ['generateContent'],
-          },
-          {
-            name: 'models/gemini-2.0-flash',
-            displayName: 'Deprecated 2.0 Flash',
-            supportedGenerationMethods: ['generateContent'],
-          },
+          { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (gemini-2.5-flash)' },
         ],
       }),
     });
     vi.stubGlobal('fetch', mockFetch);
 
-    const models = await fetchAvailableGeminiModels('  test-secret-key  ');
+    const models = await checkAdminAiModels('  test-secret-key  ');
     expect(mockFetch).toHaveBeenCalledTimes(1);
 
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models');
-    expect(url).not.toContain('key=');
-    expect(url).not.toContain('test-secret-key');
-    expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe(
-      'test-secret-key'
-    );
+    expect(url).toBe('https://cordweb-ai-proxy.example.workers.dev/api/admin/ai-models');
+    expect(url).not.toContain('generativelanguage.googleapis.com');
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer mock-id-token');
+    expect(JSON.parse(String(init?.body))).toEqual({ apiKey: 'test-secret-key' });
     expect(models).toEqual([
       { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (gemini-2.5-flash)' },
     ]);
+  });
+
+  it('surfaces backend 403 access denied errors clearly', async () => {
+    vi.stubEnv('VITE_AI_API_URL', 'https://cordweb-ai-proxy.example.workers.dev');
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      headers: { get: () => 'application/json' },
+      json: async () => ({
+        error: 'Access denied. Admin privileges required.',
+      }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    await expect(checkAdminAiModels()).rejects.toThrow(/Access denied/i);
   });
 });

@@ -67,9 +67,18 @@ a {
   white-space: nowrap;
 }
 
+/* Chord label that takes zero layout width so the lyric below keeps natural, tight spacing.
+   Used for chordless placeholders and for chords with enough room to overflow rightward. */
+.chord-segment .chord-label.chord-label-free {
+  width: 0;
+  padding-right: 0;
+  overflow: visible;
+}
+
 .lyric-text {
   white-space: pre;
   line-height: 1.42;
+  letter-spacing: normal;
 }
 
 /* Responsive top-to-bottom, left-to-right grid columns (avoids WebKit multi-column clipping bugs) */

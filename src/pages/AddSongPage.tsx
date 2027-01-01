@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   Edit3,
   Eye,
   ImagePlus,
+  Loader2,
+  LogIn,
   Minus,
   Plus,
   Save,
-  ShieldAlert,
   Trash2,
   Wand2,
   X,
@@ -21,7 +23,11 @@ import {
   shouldPreferFlats,
   transposeKey,
 } from '../lib/chords';
-import type { ExtractedSongData } from '../lib/photoImport';
+import {
+  getAiStatus,
+  type AiPublicStatus,
+  type ExtractedSongData,
+} from '../lib/photoImport';
 import {
   deleteSong,
   listSongs,
@@ -42,15 +48,18 @@ const EMPTY_FORM = {
 [G]Write your first line [C]with inline chords,
 [D]Use brackets like [G]this to align.`,
   createdAt: undefined as number | undefined,
+  createdBy: undefined as string | undefined,
 };
 
 const SECTION_SNIPPETS = ['[Intro]', '[Verse 1]', '[Verse 2]', '[Hook]', '[Bridge]', '[Outro]'];
 
-export function AdminPage() {
+export function AddSongPage() {
   const { user, loading: authLoading, signInWithGoogle } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [songs, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
+  const [aiStatus, setAiStatus] = useState<AiPublicStatus | null>(null);
+  const [checkingAi, setCheckingAi] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [previewSteps, setPreviewSteps] = useState(0);
@@ -83,6 +92,35 @@ export function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!user) {
+      setAiStatus(null);
+      setCheckingAi(false);
+      return;
+    }
+    let active = true;
+    setCheckingAi(true);
+    getAiStatus()
+      .then((status) => {
+        if (!active) return;
+        setAiStatus(status);
+        if (!status.configured) {
+          setShowPhotoImport(false);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAiStatus({ configured: false, model: 'auto', updatedAt: null });
+        setShowPhotoImport(false);
+      })
+      .finally(() => {
+        if (active) setCheckingAi(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
   const showStatus = (msg: string) => {
     setStatusMsg(msg);
     setTimeout(() => setStatusMsg(null), 3000);
@@ -104,6 +142,7 @@ export function AdminPage() {
       defaultTransposeSteps: song.defaultTransposeSteps,
       content: song.content,
       createdAt: song.createdAt,
+      createdBy: song.createdBy,
     });
     setPreviewSteps(0);
     setEditing(true);
@@ -122,7 +161,7 @@ export function AdminPage() {
         defaultTransposeSteps: form.defaultTransposeSteps,
         content: form.content,
         createdAt: form.createdAt,
-        createdBy: user?.email,
+        createdBy: form.createdBy || user?.email,
       });
       await loadSongs();
       setEditing(false);
@@ -138,13 +177,17 @@ export function AdminPage() {
 
   const handleDelete = async (song: Song) => {
     if (!window.confirm(`Delete "${song.title}" from the song library?`)) return;
-    await deleteSong(song.id);
-    await loadSongs();
-    if (form.id === song.id) {
-      setEditing(false);
-      setForm(EMPTY_FORM);
+    try {
+      await deleteSong(song.id);
+      await loadSongs();
+      if (form.id === song.id) {
+        setEditing(false);
+        setForm(EMPTY_FORM);
+      }
+      showStatus(`Deleted "${song.title}"`);
+    } catch (err) {
+      showStatus(err instanceof Error ? `Error: ${err.message}` : 'Failed to delete song');
     }
-    showStatus(`Deleted "${song.title}"`);
   };
 
   const handleConvertPlainText = () => {
@@ -165,6 +208,7 @@ export function AdminPage() {
       defaultTransposeSteps: existingSong?.defaultTransposeSteps,
       content: data.content,
       createdAt: existingSong?.createdAt,
+      createdBy: existingSong?.createdBy,
     });
     setPreviewSteps(0);
     setEditing(true);
@@ -196,20 +240,16 @@ export function AdminPage() {
     );
   }
 
-  if (user && !user.isAdmin) {
-    return <Navigate to="/" replace />;
-  }
-
   if (!user) {
     return (
       <main className="mx-auto max-w-lg px-4 py-20 text-center">
-        <ShieldAlert className="mx-auto mb-3 h-12 w-12 text-amber-500" />
+        <LogIn className="mx-auto mb-3 h-12 w-12 text-teal-600 dark:text-teal-400" />
         <h1 className="text-xl font-bold text-stone-900 dark:text-zinc-100">
-          Admin Access Required
+          Sign In to Add or Edit Songs
         </h1>
         <p className="mt-2 text-sm text-stone-500 dark:text-zinc-400">
-          Only administrators can add, edit, or remove songs from the shared library. Regular
-          users can search, transpose keys, and create shareable playlists.
+          Sign in with your Google account to add new songs, import from photos, or edit chords
+          and lyrics in the shared library.
         </p>
         <button
           type="button"
@@ -222,6 +262,13 @@ export function AdminPage() {
     );
   }
 
+  const canDelete = (song: Song) =>
+    Boolean(user.isAdmin) ||
+    (Boolean(user.email) &&
+      Boolean(song.createdBy) &&
+      song.createdBy!.toLowerCase() === user.email.toLowerCase());
+
+  const isAiConfigured = Boolean(aiStatus?.configured);
   const previewKey = transposeKey(form.originalKey, previewSteps);
 
   return (
@@ -229,21 +276,31 @@ export function AdminPage() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 dark:text-zinc-50">
-            Admin Song Manager
+            เพิ่มเพลงใหม่
           </h1>
           <p className="mt-0.5 text-sm text-stone-500 dark:text-zinc-400">
-            Manage the shared song library in ChordPro format or paste plain-text chords above lyrics.
+            เพิ่มหรือแก้ไขเพลงในฐานข้อมูล และสามารถนำเข้าจากรูปภาพได้
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            disabled={checkingAi || !isAiConfigured}
             onClick={() => setShowPhotoImport((s) => !s)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 shadow-xs hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950"
+            title={
+              !isAiConfigured
+                ? 'AI feature is not configured yet. Please contact an administrator.'
+                : 'Convert chord sheet photo into chords and lyrics'
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 shadow-xs hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950"
           >
-            <ImagePlus className="h-4 w-4" />
-            Import from Photo
+            {checkingAi ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ImagePlus className="h-4 w-4" />
+            )}
+            เพิ่มเพลงจากรูปภาพ
           </button>
           <button
             type="button"
@@ -251,10 +308,31 @@ export function AdminPage() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-800"
           >
             <Plus className="h-4 w-4" />
-            New Song
+            เพิ่มเพลง
           </button>
         </div>
       </div>
+
+      {/* Graceful fallback banner when Admin has not configured the AI API key yet */}
+      {!checkingAi && aiStatus !== null && !aiStatus.configured && (
+        <div
+          role="status"
+          className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200 sm:text-sm"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            AI feature is not configured yet. Please contact an administrator.
+          </span>
+          {user.isAdmin && (
+            <Link
+              to="/admin/settings"
+              className="shrink-0 font-bold underline hover:opacity-80"
+            >
+              Configure in Admin Settings →
+            </Link>
+          )}
+        </div>
+      )}
 
       {statusMsg && (
         <div className="mb-5 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-sm font-semibold text-teal-900 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200">
@@ -263,7 +341,7 @@ export function AdminPage() {
       )}
 
       {/* Photo Import panel */}
-      {showPhotoImport && (
+      {showPhotoImport && isAiConfigured && (
         <PhotoImportPanel
           onSongsSaved={(batch) => {
             void handleSongsSavedFromPhoto(batch);
@@ -279,7 +357,7 @@ export function AdminPage() {
         <div className="mb-8 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-bold text-stone-900 dark:text-zinc-100">
-              {form.id ? `Editing: ${form.title}` : 'Create New Song'}
+              {form.id ? `Editing: ${form.title}` : 'รายละเอียดเพลง'}
             </h2>
             <button
               type="button"
@@ -297,7 +375,7 @@ export function AdminPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="lg:col-span-2">
                 <label className="mb-1 block text-xs font-semibold text-stone-600 dark:text-zinc-400">
-                  Song Title *
+                  ชื่อเพลง *
                 </label>
                 <input
                   type="text"
@@ -311,7 +389,7 @@ export function AdminPage() {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-stone-600 dark:text-zinc-400">
-                  Artist *
+                  ศิลปิน *
                 </label>
                 <input
                   type="text"
@@ -485,7 +563,7 @@ export function AdminPage() {
               ) : songs.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="px-4 py-8 text-center text-stone-500">
-                    No songs yet. Click <strong>Import from Photo</strong> or <strong>New Song</strong>.
+                    No songs yet. Click <strong>New Song</strong> to add one.
                   </td>
                 </tr>
               ) : (
@@ -522,14 +600,16 @@ export function AdminPage() {
                           <Edit3 className="h-3.5 w-3.5" />
                           Edit
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(song)}
-                          aria-label={`Delete ${song.title}`}
-                          className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {canDelete(song) && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(song)}
+                            aria-label={`Delete ${song.title}`}
+                            className="rounded-lg p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

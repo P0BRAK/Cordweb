@@ -48,7 +48,11 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-  if (BYPASS_HOSTS.includes(url.hostname) || url.pathname.startsWith('/__/auth/')) {
+  if (
+    BYPASS_HOSTS.includes(url.hostname) ||
+    url.pathname.startsWith('/__/auth/') ||
+    url.pathname.startsWith('/api/')
+  ) {
     return;
   }
 

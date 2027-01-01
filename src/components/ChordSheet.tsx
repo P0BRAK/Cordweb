@@ -3,6 +3,7 @@ import {
   parseChordPro,
 } from '../lib/chordpro';
 import {
+  computeChordOverflowFlags,
   computeResponsiveSectionColumns,
   estimateSectionWeight,
   partitionSectionsIntoColumns,
@@ -91,6 +92,7 @@ function SegmentLine({
   }
 
   const wordGroups = segmentLyricWords(segments);
+  const freeLabels = computeChordOverflowFlags(wordGroups);
 
   return (
     <div className="chord-line">
@@ -98,7 +100,11 @@ function SegmentLine({
         <span key={gIdx} className="chord-word-group">
           {group.map((seg, i) => (
             <span key={i} className="chord-segment">
-              <span className="chord-label text-teal-700 dark:text-teal-400">
+              <span
+                className={`chord-label text-teal-700 dark:text-teal-400${
+                  freeLabels[gIdx][i] ? ' chord-label-free' : ''
+                }`}
+              >
                 {seg.chord ?? '\u00A0'}
               </span>
               <span className="lyric-text text-stone-900 dark:text-zinc-100">

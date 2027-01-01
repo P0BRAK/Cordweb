@@ -4,9 +4,8 @@ import {
   isChordToken,
   normalizeAccidentals,
 } from './chords';
+import { auth, isFirebaseConfigured } from './firebase';
 
-export const GEMINI_API_KEY_STORAGE = 'cordweb_gemini_api_key';
-export const GEMINI_MODEL_STORAGE = 'cordweb_gemini_model';
 export const DEFAULT_GEMINI_MODEL = 'auto';
 
 export const FREE_TIER_FALLBACK_MODELS = [
@@ -25,6 +24,17 @@ export const GEMINI_MODELS = [
   { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (Free Tier)' },
 ] as const;
 
+export interface AiPublicStatus {
+  configured: boolean;
+  model: string;
+  updatedAt: number | null;
+}
+
+export interface AdminAiSettings extends AiPublicStatus {
+  maskedKey: string | null;
+  updatedBy: string | null;
+}
+
 export interface ExtractedSongData {
   title: string;
   artist: string;
@@ -34,8 +44,6 @@ export interface ExtractedSongData {
 }
 
 export interface ExtractOptions {
-  apiKey: string;
-  model?: string;
   titleHint?: string;
   artistHint?: string;
 }
@@ -46,98 +54,258 @@ export interface ParseResponseOptions {
   artistHint?: string;
 }
 
-export function getStoredGeminiApiKey(): string {
-  if (typeof window === 'undefined') return '';
-  return localStorage.getItem(GEMINI_API_KEY_STORAGE)?.trim() || '';
+const DEMO_GLOBAL_AI_KEY = 'cordweb_demo_global_ai_settings_v1';
+
+interface DemoGlobalAiRecord {
+  configured: boolean;
+  maskedKey: string | null;
+  model: string;
+  updatedAt: number | null;
+  updatedBy: string | null;
 }
 
-export function setStoredGeminiApiKey(key: string): void {
-  if (typeof window === 'undefined') return;
+function maskKeyForDemo(key: string): string {
   const trimmed = key.trim();
-  if (trimmed) {
-    localStorage.setItem(GEMINI_API_KEY_STORAGE, trimmed);
-  } else {
-    localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+  if (trimmed.length >= 10) {
+    return `${trimmed.slice(0, 4)}••••••••${trimmed.slice(-4)}`;
+  }
+  return '••••••••';
+}
+
+function readDemoGlobalAi(): DemoGlobalAiRecord {
+  try {
+    const raw = localStorage.getItem(DEMO_GLOBAL_AI_KEY);
+    if (!raw) {
+      return { configured: false, maskedKey: null, model: DEFAULT_GEMINI_MODEL, updatedAt: null, updatedBy: null };
+    }
+    const parsed = JSON.parse(raw) as Partial<DemoGlobalAiRecord>;
+    return {
+      configured: Boolean(parsed.configured),
+      maskedKey: typeof parsed.maskedKey === 'string' ? parsed.maskedKey : null,
+      model: typeof parsed.model === 'string' && parsed.model ? parsed.model : DEFAULT_GEMINI_MODEL,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : null,
+      updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : null,
+    };
+  } catch {
+    return { configured: false, maskedKey: null, model: DEFAULT_GEMINI_MODEL, updatedAt: null, updatedBy: null };
   }
 }
 
-export function getEffectiveGeminiApiKey(): string {
-  return getStoredGeminiApiKey();
+function writeDemoGlobalAi(record: DemoGlobalAiRecord): void {
+  localStorage.setItem(DEMO_GLOBAL_AI_KEY, JSON.stringify(record));
 }
 
-export function getStoredGeminiModel(): string {
-  if (typeof window === 'undefined') return DEFAULT_GEMINI_MODEL;
-  const stored = localStorage.getItem(GEMINI_MODEL_STORAGE)?.trim() || '';
-  if (!stored || stored === 'gemini-2.0-flash') return DEFAULT_GEMINI_MODEL;
-  return stored;
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in to use this feature.');
+  }
+  const token = await currentUser.getIdToken();
+  return {
+    Authorization: `Bearer ${token}`,
+  };
 }
 
-export function setStoredGeminiModel(model: string): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(GEMINI_MODEL_STORAGE, model.trim() || DEFAULT_GEMINI_MODEL);
+function getAiApiBaseUrl(): string {
+  return (import.meta.env.VITE_AI_API_URL || '').trim().replace(/\/+$/, '');
 }
 
 /**
- * Discovers active Flash / Flash-Lite models enabled for the provided Gemini API key.
+ * Returns true when running in Demo Mode or when VITE_AI_API_URL points to the deployed free Worker.
  */
-export async function fetchAvailableGeminiModels(
-  apiKey: string
-): Promise<Array<{ id: string; label: string }>> {
-  const key = apiKey.trim();
-  if (!key) {
-    throw new Error('Enter your Gemini API key first.');
+export function isAiBackendConfigured(): boolean {
+  return !isFirebaseConfigured || Boolean(getAiApiBaseUrl());
+}
+
+function buildApiUrl(path: string): string {
+  const base = getAiApiBaseUrl();
+  if (base) {
+    return `${base}${path}`;
+  }
+  if (!isFirebaseConfigured) {
+    return path;
+  }
+  throw new Error(
+    'AI backend URL (VITE_AI_API_URL) is not configured yet. Deploy the free Cloudflare Worker in worker/ first.'
+  );
+}
+
+async function parseApiError(response: Response, fallback: string): Promise<string> {
+  const contentType = response.headers?.get?.('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body?.error) return body.error;
+    } catch {
+      // Ignore parse failures
+    }
+  }
+  if (response.status === 404) {
+    return 'AI backend endpoint not found. Check VITE_AI_API_URL and deploy the free Cloudflare Worker.';
+  }
+  return `${fallback} (${response.status})`;
+}
+
+/**
+ * Checks whether the global AI API key has been configured by an Admin.
+ * Safe to call from any signed-in user; never exposes the API key.
+ */
+export async function getAiStatus(): Promise<AiPublicStatus> {
+  if (!isFirebaseConfigured) {
+    const demo = readDemoGlobalAi();
+    return {
+      configured: demo.configured,
+      model: demo.model,
+      updatedAt: demo.updatedAt,
+    };
   }
 
-  const response = await fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models',
-    {
-      headers: {
-        'x-goog-api-key': key,
-      },
+  if (!getAiApiBaseUrl()) {
+    return {
+      configured: false,
+      model: DEFAULT_GEMINI_MODEL,
+      updatedAt: null,
+    };
+  }
+
+  try {
+    const headers = await getAuthHeaders();
+    const response = await fetch(buildApiUrl('/api/ai/status'), { headers });
+    if (response.ok) {
+      const data = (await response.json()) as Partial<AiPublicStatus>;
+      return {
+        configured: Boolean(data.configured),
+        model: typeof data.model === 'string' && data.model ? data.model : DEFAULT_GEMINI_MODEL,
+        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : null,
+      };
     }
-  );
+  } catch {
+    // Treat as unconfigured if Worker is unreachable
+  }
+
+  return {
+    configured: false,
+    model: DEFAULT_GEMINI_MODEL,
+    updatedAt: null,
+  };
+}
+
+/**
+ * Fetches global AI configuration metadata for the Admin Settings page.
+ * Returns only a masked key; enforced server-side as Admin-only (403 otherwise).
+ */
+export async function getAdminAiSettings(): Promise<AdminAiSettings> {
+  if (!isFirebaseConfigured) {
+    return readDemoGlobalAi();
+  }
+
+  const headers = await getAuthHeaders();
+  const response = await fetch(buildApiUrl('/api/admin/ai-settings'), { headers });
+  if (!response.ok) {
+    throw new Error(await parseApiError(response, 'Failed to load AI settings'));
+  }
+  const data = (await response.json()) as Partial<AdminAiSettings>;
+  return {
+    configured: Boolean(data.configured),
+    maskedKey: typeof data.maskedKey === 'string' ? data.maskedKey : null,
+    model: typeof data.model === 'string' && data.model ? data.model : DEFAULT_GEMINI_MODEL,
+    updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : null,
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : null,
+  };
+}
+
+/**
+ * Updates global AI configuration via the Admin-only backend endpoint.
+ */
+export async function saveAdminAiSettings(input: {
+  apiKey?: string;
+  model?: string;
+  clearKey?: boolean;
+}): Promise<AdminAiSettings> {
+  if (!isFirebaseConfigured) {
+    const existing = readDemoGlobalAi();
+    const now = Date.now();
+    if (input.clearKey) {
+      const cleared: DemoGlobalAiRecord = {
+        configured: false,
+        maskedKey: null,
+        model: DEFAULT_GEMINI_MODEL,
+        updatedAt: now,
+        updatedBy: 'demo-admin@cordweb.local',
+      };
+      writeDemoGlobalAi(cleared);
+      return cleared;
+    }
+    const nextMasked = input.apiKey?.trim() ? maskKeyForDemo(input.apiKey) : existing.maskedKey;
+    if (!nextMasked) {
+      throw new Error('Please provide a valid Gemini API key.');
+    }
+    const next: DemoGlobalAiRecord = {
+      configured: true,
+      maskedKey: nextMasked,
+      model: input.model?.trim() || existing.model || DEFAULT_GEMINI_MODEL,
+      updatedAt: now,
+      updatedBy: 'demo-admin@cordweb.local',
+    };
+    writeDemoGlobalAi(next);
+    return next;
+  }
+
+  const headers = await getAuthHeaders();
+  const response = await fetch(buildApiUrl('/api/admin/ai-settings'), {
+    method: 'PUT',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(input),
+  });
 
   if (!response.ok) {
-    let apiMsg = '';
-    try {
-      const errBody = (await response.json()) as { error?: { message?: string } };
-      apiMsg = errBody.error?.message || '';
-    } catch {
-      // Ignore parse errors
-    }
-    throw new Error(
-      apiMsg
-        ? `Could not list models (${response.status}): ${apiMsg}`
-        : `Could not list models (${response.status}). Check your API key.`
-    );
+    throw new Error(await parseApiError(response, 'Failed to save AI settings'));
+  }
+
+  const data = (await response.json()) as Partial<AdminAiSettings>;
+  return {
+    configured: Boolean(data.configured),
+    maskedKey: typeof data.maskedKey === 'string' ? data.maskedKey : null,
+    model: typeof data.model === 'string' && data.model ? data.model : DEFAULT_GEMINI_MODEL,
+    updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : null,
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : null,
+  };
+}
+
+/**
+ * Discovers active Flash / Flash-Lite models via the Admin-only backend endpoint.
+ */
+export async function checkAdminAiModels(
+  apiKey?: string
+): Promise<Array<{ id: string; label: string }>> {
+  if (!isFirebaseConfigured) {
+    return GEMINI_MODELS.filter((m) => m.id !== 'auto').map((m) => ({
+      id: m.id,
+      label: m.label,
+    }));
+  }
+
+  const headers = await getAuthHeaders();
+  const response = await fetch(buildApiUrl('/api/admin/ai-models'), {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ apiKey: apiKey?.trim() || undefined }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseApiError(response, 'Could not list models'));
   }
 
   const payload = (await response.json()) as {
-    models?: Array<{
-      name?: string;
-      displayName?: string;
-      supportedGenerationMethods?: string[];
-    }>;
+    models?: Array<{ id: string; label: string }>;
   };
-
-  const excluded = /(tts|audio|image|thinking|live|2\.0)/i;
-  const discovered: Array<{ id: string; label: string }> = [];
-
-  for (const m of payload.models || []) {
-    const methods = m.supportedGenerationMethods || [];
-    if (!methods.includes('generateContent')) continue;
-    const rawId = (m.name || '').replace(/^models\//, '').trim();
-    if (!rawId.startsWith('gemini-') || !/flash/i.test(rawId) || excluded.test(rawId)) {
-      continue;
-    }
-    discovered.push({
-      id: rawId,
-      label: m.displayName ? `${m.displayName} (${rawId})` : rawId,
-    });
-  }
-
-  discovered.sort((a, b) => a.id.localeCompare(b.id));
-  return discovered;
+  return Array.isArray(payload.models) ? payload.models : [];
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -293,149 +461,57 @@ export function parseGeminiSongResponse(
   };
 }
 
-const EXTRACTION_PROMPT = `You are a precise music transcription assistant for a guitar chord & lyric app.
-Analyze the attached guitar chord sheet photo and return ONLY a single valid JSON object matching this exact schema:
-{
-  "title": string,
-  "artist": string,
-  "originalKey": string,
-  "content": string
-}
-
-Strict rules:
-1. Transcribe ALL lyrics accurately in their original language (Thai, English, or mixed). Do NOT translate. Pay extra attention to Thai tone marks and vowels.
-2. Ignore website watermarks, URLs (such as "www.chordtabs.in.th"), page numbers, and background clef/logo graphics.
-3. Format "content" in inline ChordPro: place each [Chord] immediately BEFORE the exact character or syllable it sits directly above in the image. Use ASCII "#" and "b" (not ♯/♭).
-4. Use clean section headers on their own line: [Intro], [Verse 1], [Verse 2], [Hook], [Instrumental], [Bridge], [Outro].
-5. Convert instrumental lines like "Intro / A B / G#m C#m / F#m B / E B /" or "Instru / E C#m / F#m B /" into [Intro] or [Instrumental] sections with bracketed chords separated by slashes, e.g. "[A] [B] / [G#m] [C#m] / [F#m] [B] / [E] [B]".
-6. When a section starts with "*" (a hook/chorus marker), label it [Hook]. When "(*)" appears later as a repeat marker, expand it with the full chords and lyrics of that [Hook] section so players do not need to scroll back.
-7. Detect "originalKey" from the chord progression (e.g. "E", "G", "Am", "F", "C", "Dm"). Use a standard major or minor key name.
-8. If the song title or artist is visible in the image or clearly recognizable from well-known lyrics, fill them in; otherwise use an empty string "".
-9. Output valid JSON only, with newlines escaped as "\\n" inside "content".`;
-
+/**
+ * Sends a chord sheet photo to the free Cloudflare Worker backend so the
+ * Admin's Gemini API key is never exposed to client browsers.
+ */
 export async function extractSongFromImage(
   file: File,
-  options: ExtractOptions
+  options: ExtractOptions = {}
 ): Promise<ExtractedSongData> {
-  const apiKey = options.apiKey.trim();
-  if (!apiKey) {
-    throw new Error('Please add your Gemini API key in the settings panel first.');
+  if (!isFirebaseConfigured) {
+    throw new Error(
+      'AI image scanning requires the free Cloudflare Worker backend (VITE_AI_API_URL).'
+    );
   }
 
-  const requestedModel = options.model?.trim() || DEFAULT_GEMINI_MODEL;
+  const headers = await getAuthHeaders();
   const { base64, mimeType } = await prepareImageForVision(file);
 
-  const hintLines: string[] = [];
-  if (options.titleHint?.trim()) hintLines.push(`User-provided title: ${options.titleHint.trim()}`);
-  if (options.artistHint?.trim()) hintLines.push(`User-provided artist: ${options.artistHint.trim()}`);
-  const promptText =
-    hintLines.length > 0 ? `${EXTRACTION_PROMPT}\n\n${hintLines.join('\n')}` : EXTRACTION_PROMPT;
+  const response = await fetch(buildApiUrl('/api/ai/extract-song'), {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      base64,
+      mimeType,
+      titleHint: options.titleHint?.trim() || undefined,
+      artistHint: options.artistHint?.trim() || undefined,
+    }),
+  });
 
-  const candidateModels =
-    requestedModel === 'auto' ? [...FREE_TIER_FALLBACK_MODELS] : [requestedModel];
-
-  let lastError: Error | null = null;
-
-  for (let i = 0; i < candidateModels.length; i++) {
-    const candidate = candidateModels[i];
-    const hasNext = i < candidateModels.length - 1;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      candidate
-    )}:generateContent`;
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: promptText },
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: base64,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.1,
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      let apiMsg = '';
-      try {
-        const errBody = (await response.json()) as { error?: { message?: string } };
-        apiMsg = errBody.error?.message || '';
-      } catch {
-        // Ignore JSON error parse failure
-      }
-
-      // Hard auth error: stop immediately instead of retrying other models
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(
-          apiMsg
-            ? `Gemini API key error (${response.status}): ${apiMsg}`
-            : 'Invalid Gemini API key or permission denied. Check your key in AI Studio.'
-        );
-      }
-
-      // In Auto mode, fall through to next free-tier model if unavailable or rate-limited
-      if (hasNext && (response.status === 404 || response.status === 429)) {
-        lastError = new Error(
-          apiMsg ? `${candidate} (${response.status}): ${apiMsg}` : `${candidate} returned ${response.status}`
-        );
-        continue;
-      }
-
-      if (response.status === 400) {
-        throw new Error(
-          apiMsg
-            ? `Gemini API request error (400): ${apiMsg}`
-            : 'Invalid Gemini API key or request format. Check your key in AI Studio.'
-        );
-      }
-      if (response.status === 429) {
-        throw new Error('Gemini free-tier rate limit reached. Wait a few seconds and retry.');
-      }
-      throw new Error(
-        apiMsg
-          ? `Gemini API error (${response.status}) on ${candidate}: ${apiMsg}`
-          : `Gemini API failed (${response.status}) on ${candidate}.`
-      );
-    }
-
-    const data = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-        finishReason?: string;
-      }>;
-    };
-
-    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
-    if (!text) {
-      if (hasNext) {
-        lastError = new Error(`Model ${candidate} returned an empty response.`);
-        continue;
-      }
-      throw new Error('Gemini returned an empty response for this photo. Try a clearer image.');
-    }
-
-    const parsed = parseGeminiSongResponse(text, {
-      fallbackFileName: file.name,
-      titleHint: options.titleHint,
-      artistHint: options.artistHint,
-    });
-    return { ...parsed, usedModel: candidate };
+  if (!response.ok) {
+    throw new Error(
+      await parseApiError(response, 'Failed to extract chords from image')
+    );
   }
 
-  throw lastError ?? new Error('No available free-tier Gemini model could process this image.');
+  const data = (await response.json()) as {
+    rawText?: string;
+    usedModel?: string;
+  };
+
+  if (!data.rawText) {
+    throw new Error('AI returned an empty response for this photo. Try a clearer image.');
+  }
+
+  const parsed = parseGeminiSongResponse(data.rawText, {
+    fallbackFileName: file.name,
+    titleHint: options.titleHint,
+    artistHint: options.artistHint,
+  });
+
+  return { ...parsed, usedModel: data.usedModel };
 }

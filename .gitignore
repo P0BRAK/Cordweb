@@ -1,9 +1,11 @@
 # Dependencies
 node_modules
+worker/node_modules
 
 # Build output
 dist
 dist-ssr
+worker/.wrangler
 
 # Local env files
 .env

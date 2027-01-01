@@ -12,6 +12,22 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()));
     }
 
+    function isValidSongData(data) {
+      return data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.artist is string
+        && data.artist.size() >= 1
+        && data.artist.size() <= 200
+        && data.originalKey is string
+        && data.originalKey.size() >= 1
+        && data.originalKey.size() <= 20
+        && data.content is string
+        && data.content.size() <= 100000
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
     function isValidPlaylistData(data) {
       return data.name is string
         && data.name.size() >= 1
@@ -37,10 +53,16 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // Shared song library: readable by anyone, editable only by admins.
+    // Shared song library: readable by anyone; any signed-in user can add/edit songs.
+    // Deleting is allowed for admins or the song's original creator.
     match /songs/{songId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isSignedIn()
+        && isValidSongData(request.resource.data);
+      allow delete: if isAdmin()
+        || (isSignedIn()
+          && request.auth.token.email != null
+          && resource.data.createdBy == request.auth.token.email);
     }
 
     // User playlists: public playlists readable by anyone; private ones only by owner.
@@ -61,6 +83,18 @@ service cloud.firestore {
     // Per-user saved default key preferences for each song.
     match /users/{userId}/songKeys/{songId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Private server-only application secrets (e.g., global Gemini API key).
+    // Never readable or writable from client SDKs; accessed only by Firebase Admin SDK in Cloud Functions.
+    match /app_settings_private/{docId} {
+      allow read, write: if false;
+    }
+
+    // Non-sensitive global app settings status (e.g., whether AI is configured and active model).
+    match /app_settings/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
     }
   }
 }

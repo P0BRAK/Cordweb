@@ -202,6 +202,38 @@ export function roundFontSize(size: number): number {
 }
 
 /**
+ * Decides, per segment, whether its chord label may render at zero layout width
+ * (visually overflowing to the right) instead of reserving horizontal space.
+ *
+ * - Chordless segments always return true: their invisible placeholder must never
+ *   widen the lyric text (this caused gaps between consecutive Thai/English characters).
+ * - A chord may overflow only when its own lyric plus the following chordless text
+ *   (up to the next chord) is comfortably wider than the chord name, so chords never collide.
+ */
+export function computeChordOverflowFlags(
+  groups: readonly (readonly ChordSegment[])[]
+): boolean[][] {
+  const flat: Array<{ g: number; i: number; seg: ChordSegment }> = [];
+  groups.forEach((group, g) => group.forEach((seg, i) => flat.push({ g, i, seg })));
+  const flags = groups.map((group) => group.map((seg) => !seg.chord));
+
+  for (let k = 0; k < flat.length; k++) {
+    const { g, i, seg } = flat[k];
+    if (!seg.chord || !seg.lyric) continue;
+
+    let columns = getVisualClusters(seg.lyric).length;
+    for (let j = k + 1; j < flat.length && !flat[j].seg.chord; j++) {
+      columns += getVisualClusters(flat[j].seg.lyric).length;
+    }
+
+    const needed = Math.ceil(seg.chord.length * 1.5) + 1;
+    flags[g][i] = columns >= needed;
+  }
+
+  return flags;
+}
+
+/**
  * Estimates a section card's relative vertical weight (in lyric-line units)
  * for balanced multi-column partitioning.
  */

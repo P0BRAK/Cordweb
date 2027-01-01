@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeChordOverflowFlags,
   computeMaxFitColumns,
   computeResponsiveSectionColumns,
   computeScaleFactor,
@@ -147,6 +148,33 @@ describe('computeResponsiveSectionColumns', () => {
     expect(computeResponsiveSectionColumns(1400, 6)).toBe(4);
     expect(computeResponsiveSectionColumns(1900, 6)).toBe(5);
     expect(computeResponsiveSectionColumns(1900, 2)).toBe(2);
+  });
+});
+
+describe('computeChordOverflowFlags', () => {
+  it('never lets chordless placeholders widen lyric text', () => {
+    const groups = segmentLyricWords([{ lyric: 'A' }, { chord: 'G', lyric: 'mazing grace' }]);
+    const flags = computeChordOverflowFlags(groups);
+    expect(flags[0][0]).toBe(true); // "A" has no chord -> zero-width label, no gap before "mazing"
+  });
+
+  it('lets a chord overflow when following chordless text leaves enough room', () => {
+    const groups = segmentLyricWords([
+      { chord: 'E', lyric: 'ลำพังรักเธอคน' },
+      { chord: 'C#m', lyric: 'เดียว' },
+    ]);
+    const flags = computeChordOverflowFlags(groups);
+    expect(flags[0][0]).toBe(true);
+    expect(flags.flat().every((f) => f === true || f === false)).toBe(true);
+  });
+
+  it('reserves width when the next chord is too close to avoid chord collisions', () => {
+    const groups = segmentLyricWords([
+      { chord: 'Am7', lyric: 'a' },
+      { chord: 'C', lyric: 'b' },
+    ]);
+    const flags = computeChordOverflowFlags(groups);
+    expect(flags[0][0]).toBe(false);
   });
 });
 

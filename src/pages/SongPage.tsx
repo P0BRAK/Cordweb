@@ -831,9 +831,9 @@ export function SongPage() {
 
             {inlineHiddenControls}
 
-            {isAdmin && !isFullScreen && (
+            {!authLoading && user && !isFullScreen && (
               <Link
-                to={`/admin?edit=${song.id}`}
+                to={`/add-song?edit=${song.id}`}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 shadow-xs hover:border-teal-400 hover:text-teal-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
               >
                 <Edit3 className="h-3.5 w-3.5" />

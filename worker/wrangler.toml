@@ -1,0 +1,13 @@
+name = "cordweb-ai-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "cordweb-chords"
+ALLOWED_ORIGINS = "https://cordweb-chords.web.app,https://cordweb-chords.firebaseapp.com,http://localhost:5173"
+
+# Run: npx wrangler kv namespace create AI_CONFIG
+# Then replace the id below with the generated KV namespace ID:
+[[kv_namespaces]]
+binding = "AI_CONFIG"
+id = "ab4bde27fedc48989e25b61a234a55f9"
