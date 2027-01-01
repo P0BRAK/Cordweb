@@ -5,23 +5,43 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
+  CheckCircle2,
+  CloudDownload,
   Copy,
   Globe,
   GripVertical,
+  Loader2,
   Lock,
   Minus,
   Plus,
+  RefreshCw,
   Share2,
   Trash2,
+  WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { formatTransposeDelta, transposeKey } from '../lib/chords';
+import {
+  formatOfflineBundleSize,
+  getOfflinePlaylistBundle,
+  subscribeOfflineChanges,
+  syncOfflinePlaylistIfCached,
+  type OfflinePlaylistBundle,
+} from '../lib/offlinePlaylists';
 import {
   computeDropSlotFromMidpoints,
   isNoOpDrop,
   reorderPlaylistItems,
 } from '../lib/playlistOrder';
-import { getPlaylist, listSongs, savePlaylist } from '../services/dataService';
+import {
+  disableOfflinePlaylist,
+  enableOfflinePlaylist,
+  getPlaylist,
+  listSongs,
+  refreshOfflinePlaylist,
+  savePlaylist,
+} from '../services/dataService';
 import type { Playlist, Song } from '../types';
 
 interface DragState {
@@ -50,6 +70,7 @@ export function PlaylistDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
 
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
   const [songs, setSongs] = useState<Song[]>([]);
@@ -57,6 +78,10 @@ export function PlaylistDetailPage() {
   const [addSongId, setAddSongId] = useState('');
   const [copied, setCopied] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [offlineBundle, setOfflineBundle] = useState<OfflinePlaylistBundle | null>(() =>
+    id ? getOfflinePlaylistBundle(id) : null
+  );
+  const [offlineBusy, setOfflineBusy] = useState(false);
   const [dragState, setDragState] = useState<DragState | null>(null);
 
   const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -65,6 +90,16 @@ export function PlaylistDetailPage() {
 
   dragStateRef.current = dragState;
   playlistRef.current = playlist;
+
+  useEffect(() => {
+    if (!id) {
+      setOfflineBundle(null);
+      return;
+    }
+    const sync = () => setOfflineBundle(getOfflinePlaylistBundle(id));
+    sync();
+    return subscribeOfflineChanges(sync);
+  }, [id]);
 
   useEffect(() => {
     if (!id) return;
@@ -76,7 +111,8 @@ export function PlaylistDetailPage() {
     ])
       .then(([pl, allSongs]) => {
         if (!active) return;
-        setPlaylist(pl);
+        const cached = getOfflinePlaylistBundle(id);
+        setPlaylist(pl ?? cached?.playlist ?? null);
         setSongs(allSongs);
       })
       .finally(() => {
@@ -85,24 +121,31 @@ export function PlaylistDetailPage() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, isOnline]);
 
   const songMap = useMemo(() => {
     const map = new Map<string, Song>();
+    if (offlineBundle?.songs) {
+      Object.values(offlineBundle.songs).forEach((s) => {
+        if (s?.id) map.set(s.id, s);
+      });
+    }
     songs.forEach((s) => map.set(s.id, s));
     return map;
-  }, [songs]);
+  }, [songs, offlineBundle]);
 
   const isOwner = Boolean(user && playlist && user.uid === playlist.ownerId);
-  const canView = Boolean(playlist && (playlist.isPublic || isOwner));
+  const canEdit = isOwner && isOnline;
+  const canView = Boolean(playlist && (playlist.isPublic || isOwner || Boolean(offlineBundle)));
 
-  const persist = async (next: Playlist): Promise<boolean> => {
+  const persist = async (next: Playlist, knownSongs?: readonly Song[]): Promise<boolean> => {
     const previous = playlistRef.current;
     setSaveError(null);
     setPlaylist(next);
     try {
       const saved = await savePlaylist(next);
       setPlaylist(saved);
+      syncOfflinePlaylistIfCached(saved, knownSongs ?? songs);
       return true;
     } catch {
       if (previous) {
@@ -110,6 +153,65 @@ export function PlaylistDetailPage() {
       }
       setSaveError('Could not save playlist changes. Please try again.');
       return false;
+    }
+  };
+
+  const handleToggleOffline = async () => {
+    if (!playlist || offlineBusy) return;
+    setSaveError(null);
+
+    if (offlineBundle) {
+      if (
+        !isOnline &&
+        !window.confirm(
+          "You're currently offline. Removing this offline copy means you won't be able to view it until you reconnect. Continue?"
+        )
+      ) {
+        return;
+      }
+      disableOfflinePlaylist(playlist.id);
+      setOfflineBundle(null);
+      return;
+    }
+
+    if (!isOnline) {
+      setSaveError('Connect to the internet to download this playlist for offline use.');
+      return;
+    }
+
+    setOfflineBusy(true);
+    try {
+      const bundle = await enableOfflinePlaylist(playlist, Array.from(songMap.values()));
+      setOfflineBundle(bundle);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save playlist for offline use. Please try again.'
+      );
+    } finally {
+      setOfflineBusy(false);
+    }
+  };
+
+  const handleRefreshOffline = async () => {
+    if (!playlist || !isOnline || offlineBusy) return;
+    setSaveError(null);
+    setOfflineBusy(true);
+    try {
+      const updated = await refreshOfflinePlaylist(playlist.id);
+      if (updated) {
+        setOfflineBundle(updated);
+        setPlaylist(updated.playlist);
+      }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : 'Could not sync offline playlist. Please try again.'
+      );
+    } finally {
+      setOfflineBusy(false);
     }
   };
 
@@ -249,7 +351,7 @@ export function PlaylistDetailPage() {
       return;
     }
     const items = [...playlist.items, { songId: addSongId, transposeSteps: 0 }];
-    const ok = await persist({ ...playlist, items });
+    const ok = await persist({ ...playlist, items }, songs);
     if (ok) {
       setAddSongId('');
     }
@@ -323,7 +425,7 @@ export function PlaylistDetailPage() {
       <div className="mb-6 rounded-3xl border border-stone-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <div className="mb-2 flex items-center gap-2">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                   playlist.isPublic
@@ -334,6 +436,14 @@ export function PlaylistDetailPage() {
                 {playlist.isPublic ? <Globe className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
                 {playlist.isPublic ? 'Public & Shareable' : 'Private'}
               </span>
+              {offlineBundle && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-teal-100/80 px-2.5 py-0.5 text-[11px] font-semibold text-teal-900 dark:bg-teal-900/50 dark:text-teal-200">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Offline ready · {Object.keys(offlineBundle.songs).length}{' '}
+                  {Object.keys(offlineBundle.songs).length === 1 ? 'song' : 'songs'} (
+                  {formatOfflineBundleSize(offlineBundle)})
+                </span>
+              )}
               <span className="text-xs text-stone-500 dark:text-zinc-400">
                 by {playlist.ownerName}
               </span>
@@ -349,11 +459,66 @@ export function PlaylistDetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(playlist.isPublic || isOwner) && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(offlineBundle)}
+              disabled={offlineBusy || (!isOnline && !offlineBundle)}
+              onClick={handleToggleOffline}
+              title={
+                !isOnline && !offlineBundle
+                  ? 'Connect to the internet to download for offline use'
+                  : offlineBundle
+                  ? 'Remove offline copy'
+                  : 'Cache all songs, lyrics, chords, and order for offline use'
+              }
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                offlineBundle
+                  ? 'border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100 dark:border-teal-700 dark:bg-teal-950/70 dark:text-teal-200 dark:hover:bg-teal-900/60'
+                  : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              {offlineBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : offlineBundle ? (
+                <CheckCircle2 className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              ) : (
+                <CloudDownload className="h-4 w-4" />
+              )}
+              <span>{offlineBusy ? 'Saving...' : 'Available Offline'}</span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                  offlineBundle ? 'bg-teal-700 dark:bg-teal-500' : 'bg-stone-300 dark:bg-zinc-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                    offlineBundle ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </button>
+
+            {offlineBundle && isOnline && (
+              <button
+                type="button"
+                disabled={offlineBusy}
+                onClick={handleRefreshOffline}
+                title="Refresh offline cache with latest songs and lyrics"
+                aria-label="Sync offline playlist"
+                className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-600 hover:bg-stone-50 hover:text-teal-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${offlineBusy ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+
+            {(playlist.isPublic || isOwner) && (isOnline || playlist.isPublic) && (
               <button
                 type="button"
                 onClick={handleCopyShare}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-800"
+                disabled={!playlist.isPublic && !isOnline}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-teal-800 disabled:opacity-50"
               >
                 {copied ? (
                   <>
@@ -368,7 +533,7 @@ export function PlaylistDetailPage() {
               </button>
             )}
 
-            {user && !isOwner && playlist.isPublic && (
+            {user && !isOwner && playlist.isPublic && isOnline && (
               <button
                 type="button"
                 onClick={handleDuplicate}
@@ -381,6 +546,18 @@ export function PlaylistDetailPage() {
           </div>
         </div>
       </div>
+
+      {!isOnline && (
+        <div
+          role="status"
+          className="mb-4 flex items-center gap-2 rounded-xl border border-amber-300/80 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-200 sm:text-sm"
+        >
+          <WifiOff className="h-4 w-4 shrink-0" />
+          <span>
+            Offline mode — viewing cached setlist. Reconnect to edit order or add songs.
+          </span>
+        </div>
+      )}
 
       {saveError && (
         <div
@@ -399,7 +576,7 @@ export function PlaylistDetailPage() {
       )}
 
       {/* Song list */}
-      {isOwner && playlist.items.length > 1 && (
+      {canEdit && playlist.items.length > 1 && (
         <p className="mb-2 flex items-center gap-1.5 text-xs text-stone-500 dark:text-zinc-400">
           <GripVertical className="h-3.5 w-3.5" />
           Drag the handle to reorder songs
@@ -419,7 +596,7 @@ export function PlaylistDetailPage() {
               dragState !== null &&
               dragState.dropSlot === idx &&
               !isNoOpDrop(dragState.fromIndex, dragState.dropSlot);
-            const canDrag = isOwner && playlist.items.length > 1;
+            const canDrag = canEdit && playlist.items.length > 1;
 
             if (!song) {
               return (
@@ -449,7 +626,7 @@ export function PlaylistDetailPage() {
                       )}
                       <span>Unavailable song ({item.songId})</span>
                     </div>
-                    {isOwner && (
+                    {canEdit && (
                       <button
                         type="button"
                         onClick={() => handleRemove(idx)}
@@ -511,7 +688,7 @@ export function PlaylistDetailPage() {
 
                   {/* Saved key display / inline transpose controls for owner */}
                   <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
-                    {isOwner ? (
+                    {canEdit ? (
                       <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 p-0.5 dark:border-zinc-700 dark:bg-zinc-800">
                         <button
                           type="button"
@@ -544,7 +721,7 @@ export function PlaylistDetailPage() {
                       </span>
                     )}
 
-                    {isOwner && (
+                    {canEdit && (
                       <div className="flex items-center gap-0.5">
                         <button
                           type="button"
@@ -630,8 +807,8 @@ export function PlaylistDetailPage() {
         );
       })()}
 
-      {/* Add song bar (owner only) */}
-      {isOwner && availableSongs.length > 0 && (
+      {/* Add song bar (owner only while online) */}
+      {canEdit && availableSongs.length > 0 && (
         <div className="mt-6 flex flex-col gap-2 rounded-2xl border border-stone-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 sm:flex-row">
           <select
             value={addSongId}

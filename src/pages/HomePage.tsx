@@ -5,10 +5,12 @@ import {
   ListPlus,
   Music2,
   Search,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { useAuth } from '../context/AuthContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { transposeKey } from '../lib/chords';
 import { listPublicPlaylists, listSongs, listUserSavedSongKeys } from '../services/dataService';
 import type { Playlist, SavedSongKey, Song } from '../types';
@@ -22,6 +24,7 @@ function normalizeText(value: string): string {
 
 export function HomePage() {
   const { isDemoMode, user } = useAuth();
+  const isOnline = useOnlineStatus();
   const [songs, setSongs] = useState<Song[]>([]);
   const [publicPlaylists, setPublicPlaylists] = useState<Playlist[]>([]);
   const [savedKeys, setSavedKeys] = useState<Record<string, SavedSongKey>>({});
@@ -33,9 +36,9 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     Promise.all([
-      listSongs(),
-      listPublicPlaylists(),
-      listUserSavedSongKeys(user?.uid),
+      listSongs().catch(() => []),
+      listPublicPlaylists().catch(() => []),
+      listUserSavedSongKeys(user?.uid).catch(() => ({})),
     ])
       .then(([songList, plList, userKeys]) => {
         if (!active) return;
@@ -49,7 +52,7 @@ export function HomePage() {
     return () => {
       active = false;
     };
-  }, [user?.uid]);
+  }, [user?.uid, isOnline]);
 
   useEffect(() => {
     if (!toast) return;
@@ -71,6 +74,24 @@ export function HomePage() {
 
   return (
     <main className="mx-auto w-full max-w-[1680px] px-3 py-5 sm:px-6 sm:py-8 lg:px-8">
+      {!isOnline && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-200 sm:text-sm"
+        >
+          <span className="inline-flex items-center gap-2">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            You&apos;re offline — showing songs from your offline playlists.
+          </span>
+          <Link
+            to="/playlists"
+            className="shrink-0 font-bold underline hover:opacity-80"
+          >
+            View Offline Playlists
+          </Link>
+        </div>
+      )}
+
       {/* Hero / Search Header */}
       <section className="mb-6 rounded-3xl border border-stone-200/80 bg-gradient-to-br from-white via-teal-50/40 to-amber-50/30 p-4 shadow-xs dark:border-zinc-800 dark:from-zinc-900 dark:via-teal-950/20 dark:to-zinc-900 sm:mb-8 sm:p-6 lg:p-8">
         <div className="max-w-2xl">

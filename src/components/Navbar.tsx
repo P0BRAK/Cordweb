@@ -9,15 +9,18 @@ import {
   Moon,
   ShieldCheck,
   Sun,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useAuth, type DemoRole } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useOrientation } from '../hooks/useOrientation';
 
 export function Navbar() {
   const { user, loading, isDemoMode, demoRole, setDemoRole, signInWithGoogle, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const isOnline = useOnlineStatus();
   const { isCompactLandscape } = useOrientation();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -101,6 +104,16 @@ export function Navbar() {
                 </button>
               ))}
             </div>
+          )}
+
+          {!isOnline && (
+            <span
+              title="You are currently offline"
+              className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-300"
+            >
+              <WifiOff className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">Offline</span>
+            </span>
           )}
 
           <button

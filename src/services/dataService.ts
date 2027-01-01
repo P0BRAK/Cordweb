@@ -10,6 +10,19 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../lib/firebase';
+import { isBrowserOnline } from '../hooks/useOnlineStatus';
+import {
+  getOfflinePlaylistBundle,
+  getOfflineSong,
+  listAllOfflineSongs,
+  listOfflinePlaylistBundles,
+  removeOfflinePlaylistBundle,
+  saveOfflinePlaylistBundle,
+  syncOfflinePlaylistIfCached,
+  syncOfflineSongIfCached,
+  warmAppShellCache,
+  type OfflinePlaylistBundle,
+} from '../lib/offlinePlaylists';
 import { SEED_PLAYLIST, SEED_SONGS } from '../data/seedSongs';
 import type { Playlist, SavedSongKey, Song } from '../types';
 
@@ -74,18 +87,34 @@ export async function checkIsAdminInFirestore(email: string): Promise<boolean> {
 
 export async function listSongs(): Promise<Song[]> {
   if (isFirebaseConfigured && db) {
-    const q = query(collection(db, 'songs'), orderBy('updatedAt', 'desc'));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ ...(d.data() as Omit<Song, 'id'>), id: d.id }));
+    if (!isBrowserOnline()) {
+      return listAllOfflineSongs();
+    }
+    try {
+      const q = query(collection(db, 'songs'), orderBy('updatedAt', 'desc'));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ ...(d.data() as Omit<Song, 'id'>), id: d.id }));
+    } catch {
+      return listAllOfflineSongs();
+    }
   }
   return readLocalSongs().sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function getSong(id: string): Promise<Song | null> {
+export async function getSong(id: string, preferredPlaylistId?: string): Promise<Song | null> {
   if (isFirebaseConfigured && db) {
-    const snap = await getDoc(doc(db, 'songs', id));
-    if (!snap.exists()) return null;
-    return { ...(snap.data() as Omit<Song, 'id'>), id: snap.id };
+    if (!isBrowserOnline()) {
+      return getOfflineSong(id, preferredPlaylistId);
+    }
+    try {
+      const snap = await getDoc(doc(db, 'songs', id));
+      if (!snap.exists()) return null;
+      const song = { ...(snap.data() as Omit<Song, 'id'>), id: snap.id };
+      syncOfflineSongIfCached(song);
+      return song;
+    } catch {
+      return getOfflineSong(id, preferredPlaylistId);
+    }
   }
   return readLocalSongs().find((s) => s.id === id) ?? null;
 }
@@ -282,13 +311,25 @@ export async function clearUserSongKey(songId: string, userId?: string): Promise
 
 export async function listUserPlaylists(ownerId: string): Promise<Playlist[]> {
   if (isFirebaseConfigured && db) {
-    const q = query(
-      collection(db, 'playlists'),
-      where('ownerId', '==', ownerId),
-      orderBy('updatedAt', 'desc')
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ ...(d.data() as Omit<Playlist, 'id'>), id: d.id }));
+    const getOfflineMine = () =>
+      listOfflinePlaylistBundles()
+        .map((b) => b.playlist)
+        .filter((p) => p.ownerId === ownerId)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!isBrowserOnline()) {
+      return getOfflineMine();
+    }
+    try {
+      const q = query(
+        collection(db, 'playlists'),
+        where('ownerId', '==', ownerId),
+        orderBy('updatedAt', 'desc')
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ ...(d.data() as Omit<Playlist, 'id'>), id: d.id }));
+    } catch {
+      return getOfflineMine();
+    }
   }
   return readLocalPlaylists()
     .filter((p) => p.ownerId === ownerId)
@@ -297,11 +338,23 @@ export async function listUserPlaylists(ownerId: string): Promise<Playlist[]> {
 
 export async function listPublicPlaylists(): Promise<Playlist[]> {
   if (isFirebaseConfigured && db) {
-    const q = query(collection(db, 'playlists'), where('isPublic', '==', true));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => ({ ...(d.data() as Omit<Playlist, 'id'>), id: d.id }))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const getOfflinePublic = () =>
+      listOfflinePlaylistBundles()
+        .map((b) => b.playlist)
+        .filter((p) => p.isPublic)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!isBrowserOnline()) {
+      return getOfflinePublic();
+    }
+    try {
+      const q = query(collection(db, 'playlists'), where('isPublic', '==', true));
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => ({ ...(d.data() as Omit<Playlist, 'id'>), id: d.id }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    } catch {
+      return getOfflinePublic();
+    }
   }
   return readLocalPlaylists()
     .filter((p) => p.isPublic)
@@ -310,9 +363,18 @@ export async function listPublicPlaylists(): Promise<Playlist[]> {
 
 export async function getPlaylist(id: string): Promise<Playlist | null> {
   if (isFirebaseConfigured && db) {
-    const snap = await getDoc(doc(db, 'playlists', id));
-    if (!snap.exists()) return null;
-    return { ...(snap.data() as Omit<Playlist, 'id'>), id: snap.id };
+    if (!isBrowserOnline()) {
+      return getOfflinePlaylistBundle(id)?.playlist ?? null;
+    }
+    try {
+      const snap = await getDoc(doc(db, 'playlists', id));
+      if (!snap.exists()) return null;
+      const pl = { ...(snap.data() as Omit<Playlist, 'id'>), id: snap.id };
+      syncOfflinePlaylistIfCached(pl);
+      return pl;
+    } catch {
+      return getOfflinePlaylistBundle(id)?.playlist ?? null;
+    }
   }
   return readLocalPlaylists().find((p) => p.id === id) ?? null;
 }
@@ -333,6 +395,7 @@ export async function savePlaylist(
 
   if (isFirebaseConfigured && db) {
     await setDoc(doc(db, 'playlists', playlist.id), playlist);
+    syncOfflinePlaylistIfCached(playlist);
     return playlist;
   }
 
@@ -344,14 +407,70 @@ export async function savePlaylist(
     playlists.unshift(playlist);
   }
   writeLocalPlaylists(playlists);
+  syncOfflinePlaylistIfCached(playlist);
   return playlist;
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
   if (isFirebaseConfigured && db) {
     await deleteDoc(doc(db, 'playlists', id));
+    removeOfflinePlaylistBundle(id);
     return;
   }
   const next = readLocalPlaylists().filter((p) => p.id !== id);
   writeLocalPlaylists(next);
+  removeOfflinePlaylistBundle(id);
+}
+
+// ---------- Offline Playlist Management ----------
+
+export async function enableOfflinePlaylist(
+  playlist: Playlist,
+  knownSongs?: readonly Song[]
+): Promise<OfflinePlaylistBundle> {
+  const knownById = new Map<string, Song>();
+  for (const s of knownSongs ?? []) {
+    if (s?.id) knownById.set(s.id, s);
+  }
+
+  const uniqueSongIds = Array.from(new Set(playlist.items.map((item) => item.songId)));
+  const resolvedSongs: Song[] = [];
+
+  await Promise.all(
+    uniqueSongIds.map(async (songId) => {
+      const existing = knownById.get(songId);
+      if (existing) {
+        resolvedSongs.push(existing);
+        return;
+      }
+      const fetched = await getSong(songId, playlist.id);
+      if (fetched) {
+        resolvedSongs.push(fetched);
+      }
+    })
+  );
+
+  const bundle = saveOfflinePlaylistBundle(playlist, resolvedSongs);
+  void warmAppShellCache();
+  return bundle;
+}
+
+export async function refreshOfflinePlaylist(
+  playlistId: string
+): Promise<OfflinePlaylistBundle | null> {
+  const latest = await getPlaylist(playlistId);
+  if (!latest) return null;
+
+  const uniqueSongIds = Array.from(new Set(latest.items.map((item) => item.songId)));
+  const fetchedSongs = await Promise.all(
+    uniqueSongIds.map((songId) => getSong(songId, playlistId))
+  );
+  const resolved = fetchedSongs.filter((s): s is Song => s !== null);
+  const bundle = saveOfflinePlaylistBundle(latest, resolved);
+  void warmAppShellCache();
+  return bundle;
+}
+
+export function disableOfflinePlaylist(playlistId: string): void {
+  removeOfflinePlaylistBundle(playlistId);
 }

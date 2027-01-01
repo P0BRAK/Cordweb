@@ -9,11 +9,13 @@ import {
   Minimize2,
   RotateCw,
   SlidersHorizontal,
+  WifiOff,
 } from 'lucide-react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { ChordSheet } from '../components/ChordSheet';
 import { TransposeBar } from '../components/TransposeBar';
 import { useAuth } from '../context/AuthContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useOrientation } from '../hooks/useOrientation';
 import { parseChordPro } from '../lib/chordpro';
 import { shouldPreferFlats, transposeKey } from '../lib/chords';
@@ -43,6 +45,7 @@ export function SongPage() {
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
   const isAdmin = !authLoading && Boolean(user?.isAdmin);
+  const isOnline = useOnlineStatus();
   const { isLandscape, isCompactLandscape } = useOrientation();
 
   const playlistId = searchParams.get('playlist');
@@ -208,7 +211,7 @@ export function SongPage() {
     setAutoScroll(false);
 
     Promise.all([
-      getSong(id),
+      getSong(id, playlistId ?? undefined),
       playlistId ? getPlaylist(playlistId).catch(() => null) : Promise.resolve(null),
       getUserSavedSongKey(id, user?.uid).catch(() => null),
     ])
@@ -738,6 +741,12 @@ export function SongPage() {
               <span className="shrink-0 font-mono text-teal-700 dark:text-teal-400">
                 ({playlistNav.index + 1}/{playlistNav.total})
               </span>
+              {!isOnline && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
+                  <WifiOff className="h-2.5 w-2.5" />
+                  Offline
+                </span>
+              )}
             </Link>
             <div className="flex shrink-0 items-center gap-1">
               <button
